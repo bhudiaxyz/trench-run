@@ -1,0 +1,141 @@
+/**
+ * HUD — the wave bar, the shield pips and score, the torpedo prompt, banners and floating scores.
+ *
+ * Purpose
+ *   Shows the game state over the canvas as plain DOM.
+ *
+ * Operations
+ *   - drawHud(game, best): writes each field only when its text or style actually changed, since
+ *     identical DOM writes still cost a style recalculation every frame on phones. Top bar: the wave
+ *     and its sector, the stage name and a stage progress bar. Bottom bar: six shield pips, score,
+ *     best, and the torpedo prompt ("align with the port", then "lock: fire!").
+ *   - message(text, ms): a fading status line ("The Death Star is destroyed", "Use the Force").
+ *   - floater(x, y, text, cls): a rising score that fades, at a screen position.
+ *   - flash(kind): a brief full-screen flash (red when hit, white at the finale, gold for bonuses).
+ *
+ * Highlights
+ *   - The shield pips blink when only one is left, and read "no shields" at zero: the next hit ends the run.
+ *   - The torpedo touch button lights up on a lock.
+ *
+ * See also: main.ts, index.html (#hud), styles.css; DESIGN.md "17. UI, menus and progress".
+ */
+import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Game, type Stage } from "../core/game";
+
+const $ = (id: string) => document.getElementById(id)!;
+const last = new Map<string, string>();
+let msgTimer = 0;
+
+const STAGE_NAME: Record<Stage, string> = {
+    space: "Dogfight",
+    approach: "Approach",
+    surface: "Death Star surface",
+    trench: "The trench",
+    miss: "Try again",
+    boom: "Death Star destroyed",
+};
+
+function put(id: string, text: string) {
+    if (last.get(id) === text) return;
+    last.set(id, text);
+    $(id).textContent = text;
+}
+
+function cls(id: string, name: string, on: boolean) {
+    const k = `${id}.${name}`;
+    const v = on ? "1" : "";
+    if (last.get(k) === v) return;
+    last.set(k, v);
+    $(id).classList.toggle(name, on);
+}
+
+let pipsBuilt = false;
+function buildPips() {
+    const host = $("h-shields");
+    host.replaceChildren(
+        ...Array.from({ length: MAX_SHIELDS }, () => {
+            const s = document.createElement("span");
+            s.className = "pip";
+            return s;
+        })
+    );
+    pipsBuilt = true;
+}
+
+export function drawHud(g: Game, best: number) {
+    if (!pipsBuilt) buildPips();
+    put("h-wave", `Wave ${g.n + 1} · ${g.wave.name}`);
+    put("h-stage", `${STAGE_NAME[g.stage]} · ${g.sector.planet}`);
+    put("h-score", String(g.score).padStart(7, "0"));
+    put("h-best", String(Math.max(best, g.score)).padStart(7, "0"));
+
+    // Stage progress, 0..1.
+    let p = 0;
+    if (g.stage === "space") p = g.stageT / g.wave.d.spaceSeconds;
+    else if (g.stage === "approach") p = g.stageT / APPROACH_SECONDS;
+    else if (g.stage === "surface") p = g.stageDist / (g.wave.d.surfaceLength + 40);
+    else if (g.stage === "trench" || g.stage === "miss") p = g.stageDist / (g.wave.trench.length + TRENCH_ENTRY);
+    else p = 1;
+    const w = `${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%`;
+    if (last.get("prog") !== w) {
+        last.set("prog", w);
+        $("h-prog").style.width = w;
+    }
+
+    // Shields: one lit pip per shield left.
+    const sh = `${g.shields}`;
+    if (last.get("sh") !== sh) {
+        last.set("sh", sh);
+        [...$("h-shields").children].forEach((el, i) => el.classList.toggle("on", i < g.shields));
+    }
+    cls("hud", "low-shield", g.shields <= 1 && g.phase === "play");
+    cls("hud", "no-shield", g.shields === 0 && g.phase === "play");
+
+    // The torpedo prompt.
+    let torp = "";
+    let state = "";
+    if (g.stage === "trench") {
+        torp = g.lock ? "Lock! Fire torpedo" : "Line up with the port";
+        state = g.lock ? "lock" : "seek";
+    } else if (g.stage === "miss") {
+        torp = "Missed the port";
+        state = "miss";
+    }
+    put("h-torp", torp);
+    if (last.get("torp") !== state) {
+        last.set("torp", state);
+        $("h-torp").dataset.state = state;
+        document.querySelector("#touch [data-k=torpedo]")?.classList.toggle("ready", state === "lock");
+    }
+    cls("h-force", "on", g.stage === "trench" && g.force);
+    $("h-force").hidden = !(g.stage === "trench");
+}
+
+export function message(text: string, ms = 2200) {
+    const el = $("h-msg");
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(msgTimer);
+    msgTimer = window.setTimeout(() => el.classList.remove("show"), ms);
+}
+
+export function floater(x: number, y: number, text: string, kind = "") {
+    const host = $("h-float");
+    if (host.childElementCount > 10) host.firstElementChild?.remove();
+    const el = document.createElement("span");
+    el.className = `float ${kind}`;
+    el.textContent = text;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    host.append(el);
+    setTimeout(() => el.remove(), 1100);
+}
+
+let flashTimer = 0;
+export function flash(kind: "hit" | "boom" | "bonus") {
+    const el = $("flash");
+    el.className = "";
+    void el.offsetWidth; // restart the CSS animation
+    el.className = kind;
+    clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => (el.className = ""), kind === "boom" ? 2600 : 500);
+}

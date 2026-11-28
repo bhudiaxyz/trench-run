@@ -1,0 +1,19 @@
+{
+    "name": "Trench Run",
+    "short_name": "Trench Run",
+    "description": "A voxel homage to the 1983 vector arcade classic: dogfight, skim the Death Star, then fly the trench and fire the torpedo.",
+    "start_url": "./",
+    "scope": "./",
+    "display": "fullscreen",
+    "display_override": ["fullscreen", "standalone"],
+    "orientation": "any",
+    "background_color": "#04060f",
+    "theme_color": "#04060f",
+    "categories": ["games"],
+    "icons": [
+        { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+        { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+        { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+        { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    ]
+}

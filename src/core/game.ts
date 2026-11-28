@@ -1,0 +1,840 @@
+/**
+ * Game — the rules: waves, the three attack stages, enemies, shields, score. Pure, no DOM.
+ *
+ * Purpose
+ *   Everything that happens in a run, advanced only through update(dt, input). Presentation
+ *   (render/view.ts, ui/hud.ts, fx, audio) reads this state and never writes it.
+ *
+ * The 1983 structure (https://en.wikipedia.org/wiki/Star_Wars_(1983_video_game))
+ *   Each wave is three connected attack stages, then the Death Star blows up and the wave repeats
+ *   a little harder:
+ *     space     A dogfight with TIE fighters and the Dark Lord. You must survive a set time, by
+ *               dodging or shooting. Enemy fire is fireballs, which can be shot down.
+ *     approach  The Death Star looms; its grid lines spell "May the Force be with you" (odd waves)
+ *               or a crew line (even waves).
+ *     surface   Fly across the Death Star. Omitted in wave 1; bunkers shoot at you in wave 2; laser
+ *               towers rise to meet you from wave 3. Destroying every turret earns a bonus.
+ *     trench    Fly the trench and fire a proton torpedo at the exhaust port. A hit destroys the
+ *               Death Star: bonus shield (up to six) and score. A miss costs a shield and the trench
+ *               is flown again. Hitting the port without having fired lasers is "using the Force".
+ *   You start with six shields. Each collision or fireball loses one; a hit with none left ends the
+ *   game. Obstacles join the trench as waves go on (catwalks, gates, pillars, wall guns, mines).
+ *
+ * Operations
+ *   - new Game(n, { demo?, god?, stage? }): wave n (0-based). demo is the title-screen attract mode
+ *     (no scoring side effects, never dies); god never loses shields (tests); stage starts mid-wave.
+ *   - update(dt, input): accumulates real time (capped) into fixed 40 Hz ticks.
+ *   - onEvent(e, data): one-way information the view needs: shots, kills, hits, stage changes.
+ *   - Read-only state for the view: ents, ship, stage, stageT, shields, score, entryZ, scroll, alpha.
+ *
+ * Highlights
+ *   - World units: the ship's plane is z = 0 and the world rushes toward it along +z; things spawn at
+ *     negative z. Every entity keeps its previous tick position (px, py, pz) for render interpolation.
+ *   - Gameplay randomness comes from a seeded generator, so a wave plays out the same in tests.
+ *
+ * See also: core/physics.ts, world/waves.ts, core/bot.ts, render/view.ts; DESIGN.md "8. Game rules".
+ */
+import { sectorFor, type Sector } from "./palette";
+import { BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
+import { rng } from "./random";
+import { BAR_H, LOCK_ALIGN, PORT_TOL, TRENCH_HALF, waveFor, type EnemyKind, type Wave } from "../world/waves";
+
+export type Stage = "space" | "approach" | "surface" | "trench" | "miss" | "boom";
+export type Phase = "play" | "dead" | "over";
+export type EntKind =
+    | EnemyKind
+    | "fireball"
+    | "laser"
+    | "torpedo"
+    | "bunker"
+    | "tower"
+    | "wallgun"
+    | "catwalk"
+    | "gate"
+    | "pillar"
+    | "mine"
+    | "port";
+
+export type GameEvent =
+    | "laser"
+    | "torpedo"
+    | "fireball"
+    | "pop"
+    | "kill"
+    | "hit"
+    | "spark"
+    | "shield"
+    | "lock"
+    | "stage"
+    | "port"
+    | "miss"
+    | "force"
+    | "bonus"
+    | "die"
+    | "over";
+
+export interface EventData {
+    x: number;
+    y: number;
+    z: number;
+    kind?: EntKind;
+    value?: number;
+    stage?: Stage;
+}
+
+export interface Ent {
+    id: number;
+    kind: EntKind;
+    x: number;
+    y: number;
+    z: number;
+    px: number;
+    py: number;
+    pz: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    hp: number;
+    r: number;
+    t: number;
+    /** Enemy behaviour: 0 closing in, 1 attacking, 2 passing the ship, 3 retreating. */
+    mode: number;
+    /** Anchor the enemy weaves around. */
+    ax: number;
+    ay: number;
+    ph: number;
+    cool: number;
+    dwell: number;
+    /** Obstacle shape: window / width and height (see world/waves.ts TrenchItem). */
+    w: number;
+    h: number;
+    /** Ground turrets: how far risen (0..1). Mines etc. unused. */
+    rise: number;
+    /** Seconds of hit flash left. */
+    flash: number;
+    /** Torpedo only: it has a lock on the port. */
+    locked: boolean;
+    dead: boolean;
+}
+
+export interface GameOpts {
+    demo?: boolean;
+    god?: boolean;
+    stage?: Stage;
+}
+
+export const MAX_SHIELDS = 6;
+export const START_SHIELDS = 6;
+export const APPROACH_SECONDS = 5.2;
+export const BOOM_SECONDS = 5.6;
+export const MISS_SECONDS = 2.2;
+export const DEAD_PAUSE = 2.4;
+export const TRENCH_ENTRY = 125;
+export const TORP_RANGE = 115;
+export const TOWER_H = 6.2;
+export const BUNKER_H = 1.8;
+export const POINTS = {
+    tie: 1000,
+    interceptor: 1500,
+    bomber: 2000,
+    vader: 5000,
+    fireball: 33,
+    bunker: 250,
+    tower: 500,
+    wallgun: 200,
+    mine: 150,
+    port: 25000,
+    force: 10000,
+    turrets: 10000,
+    wave: 2500,
+};
+
+const SPAWN_Z = -150;
+const LASER_SPEED = 125;
+const FIRE_CD = 0.13;
+const TORP_SPEED = 75;
+const TORP_CD = 1.1;
+const MAX_LASERS = 48;
+const MAX_FIREBALLS = 16;
+const THICK = 0.7;
+const MAX_Z = 190;
+
+const SPEC: Record<EnemyKind, { hp: number; r: number; hold: number; fire: number; dwell: number }> = {
+    tie: { hp: 1, r: 1.5, hold: -36, fire: 1, dwell: 3.2 },
+    interceptor: { hp: 1, r: 1.3, hold: -30, fire: 0.8, dwell: 2.6 },
+    bomber: { hp: 2, r: 1.9, hold: -46, fire: 1.5, dwell: 4.2 },
+    vader: { hp: 4, r: 1.9, hold: -28, fire: 0.5, dwell: 9 },
+};
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const isEnemy = (k: EntKind): k is EnemyKind => k === "tie" || k === "interceptor" || k === "bomber" || k === "vader";
+const isObstacle = (k: EntKind) => k === "catwalk" || k === "gate" || k === "pillar";
+
+/** Does an obstacle block a ship (or shot) of radius r centred at (x, y)? */
+export function blocks(e: Ent, x: number, y: number, r: number): boolean {
+    if (e.kind === "catwalk") return y + r > e.y && y - r < e.y + BAR_H;
+    if (e.kind === "pillar") return Math.abs(x - e.x) < e.w / 2 + r;
+    if (e.kind === "gate") return Math.abs(x - e.x) > e.w / 2 - r || Math.abs(y - e.y) > e.h / 2 - r;
+    return false;
+}
+
+export class Game {
+    readonly demo: boolean;
+    readonly god: boolean;
+    n = 0;
+    wave!: Wave;
+    sector!: Sector;
+    stage: Stage = "space";
+    phase: Phase = "play";
+    /** Seconds in the current stage. */
+    stageT = 0;
+    /** Seconds since the wave began (drives the music and the HUD clock). */
+    time = 0;
+    score = 0;
+    shields = START_SHIELDS;
+    ship: Ship = newShip();
+    ents: Ent[] = [];
+    /** Fraction of a tick since the last one, for render interpolation. */
+    alpha = 0;
+    /** Total distance flown this wave: scrolls the stars, the surface and the trench walls. */
+    scroll = 0;
+    /** The trench's entrance: surface is nearer than this z, trench farther. It scrolls toward the ship, and the ship is inside once it passes z = 0. */
+    entryZ = -TRENCH_ENTRY;
+    /** The world's rush toward the ship, units per second (zero in space, where TIEs fly themselves). */
+    speed = 0;
+    /** Distance flown in the current stage. */
+    stageDist = 0;
+    /** The port is lined up with the ship and in range: a torpedo will lock on. */
+    lock = false;
+    /** Failed torpedo runs this wave. */
+    attempts = 0;
+    /** No laser has been fired in this trench run: the "Force" bonus is on. */
+    force = true;
+    turretsTotal = 0;
+    turretsLeft = 0;
+    /** Last message for the HUD (set with the events that need it). */
+    banner = "";
+    /** Smoothed flight half-width (narrows when the trench walls close around the ship). */
+    boundX: number = BOUNDS.wide.x;
+    onEvent: (e: GameEvent, d: EventData) => void = () => {};
+
+    private acc = 0;
+    private nextId = 1;
+    private r: () => number = rng(1);
+    private spawned = 0;
+    private port: Ent | null = null;
+    private deadT = 0;
+    private missT = 0;
+    private fireHeld = false;
+    private lastLock = false;
+
+    constructor(n = 0, opts: GameOpts = {}) {
+        this.demo = !!opts.demo;
+        this.god = !!opts.god || this.demo;
+        this.load(n, opts.stage ?? "space");
+    }
+
+    /** Begin wave n at the given stage (the ship, shields and score carry over). */
+    load(n: number, stage: Stage = "space") {
+        this.n = n;
+        this.wave = waveFor(n);
+        this.sector = sectorFor(n);
+        this.r = rng(n * 131 + 7);
+        this.ents = [];
+        this.time = 0;
+        this.scroll = 0;
+        this.spawned = 0;
+        this.attempts = 0;
+        this.port = null;
+        this.force = true;
+        this.lock = false;
+        this.entryZ = -TRENCH_ENTRY;
+        this.setStage(stage, true);
+    }
+
+    private emit(e: GameEvent, x = 0, y = 0, z = 0, extra: Partial<EventData> = {}) {
+        this.onEvent(e, { x, y, z, ...extra });
+    }
+
+    private setStage(s: Stage, silent = false) {
+        this.stage = s;
+        this.stageT = 0;
+        this.stageDist = 0;
+        // Fireballs do not follow you from one stage to the next.
+        this.ents = this.ents.filter((e) => e.kind !== "fireball" && !isEnemy(e.kind));
+        if (s === "surface") this.startSurface();
+        if (s === "trench") {
+            // A retry after a miss starts the whole trench again: clear what is left of the last attempt.
+            this.ents = this.ents.filter((e) => !(isObstacle(e.kind) || e.kind === "port" || e.kind === "wallgun" || e.kind === "mine"));
+            this.startTrench(this.attempts === 0 ? (this.demo ? 55 : TRENCH_ENTRY) : 30);
+        }
+        if (s === "approach") this.banner = this.wave.message.join(" ");
+        if (!silent) this.emit("stage", 0, 0, 0, { stage: s });
+    }
+
+    private mk(kind: EntKind, x: number, y: number, z: number, o: Partial<Ent> = {}): Ent {
+        const e: Ent = {
+            id: this.nextId++,
+            kind,
+            x,
+            y,
+            z,
+            px: x,
+            py: y,
+            pz: z,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            hp: 1,
+            r: 1,
+            t: 0,
+            mode: 0,
+            ax: x,
+            ay: y,
+            ph: 0,
+            cool: 0,
+            dwell: 0,
+            w: 0,
+            h: 0,
+            rise: 0,
+            flash: 0,
+            locked: false,
+            dead: false,
+            ...o,
+        };
+        this.ents.push(e);
+        return e;
+    }
+
+    // ---- Stage setup ---------------------------------------------------------------------------
+
+    private startSurface() {
+        this.turretsTotal = this.turretsLeft = 0;
+        for (const it of this.wave.surface ?? []) {
+            const z = -(it.z + 60);
+            if (it.kind === "tower") this.mk("tower", it.x, 0, z, { hp: 2, r: 1.3, cool: 1 + this.r() * 2, h: TOWER_H });
+            else this.mk("bunker", it.x, 0, z, { hp: 1, r: 1.6, cool: 0.5 + this.r() * 2.2, h: BUNKER_H });
+            this.turretsTotal++;
+            this.turretsLeft++;
+        }
+    }
+
+    private startTrench(entry: number) {
+        this.entryZ = -entry;
+        this.force = true;
+        this.lock = false;
+        const T = this.wave.trench;
+        for (const it of T.items) {
+            const z = -(entry + it.z);
+            if (it.kind === "wallgun")
+                this.mk("wallgun", it.x, it.y, z, { hp: 2, r: 0.9, cool: 1 + this.r() * 1.5, ax: it.x });
+            else if (it.kind === "mine") this.mk("mine", it.x, it.y, z, { hp: 1, r: 1, ph: this.r() * 6.28, ay: it.y });
+            else this.mk(it.kind, it.x, it.y, z, { w: it.w, h: it.h, r: 0 });
+        }
+        this.port = this.mk("port", T.port.x, T.port.y, -(entry + T.length), { r: 1 });
+    }
+
+    private spawnGroup(g: Wave["groups"][number]) {
+        const spec = SPEC[g.kind];
+        for (let i = 0; i < g.count; i++) {
+            const k = i - (g.count - 1) / 2;
+            let ox = 0,
+                oy = 0,
+                oz = 0;
+            if (g.pattern === "line") ox = k * 3;
+            else if (g.pattern === "vee") ((ox = k * 2.8), (oz = Math.abs(k) * 5));
+            else if (g.pattern === "stack") oy = k * 2;
+            else ((ox = (this.r() - 0.5) * 7), (oy = (this.r() - 0.5) * 3.5), (oz = this.r() * 8));
+            const ax = clamp(g.x + ox, -8, 8),
+                ay = clamp(g.y + oy, 1.4, 6.8);
+            const side = this.r() < 0.5 ? -1 : 1;
+            this.mk(g.kind, clamp(ax + side * 7, -11, 11), clamp(ay + (this.r() - 0.5) * 6, 0.5, 8), SPAWN_Z - oz, {
+                hp: spec.hp,
+                r: spec.r,
+                ax,
+                ay,
+                ph: this.r() * 6.28,
+                cool: 1 + this.r() * this.wave.d.fireEvery,
+                dwell: spec.dwell * (0.8 + this.r() * 0.5),
+                mode: 0,
+            });
+        }
+    }
+
+    // ---- Update --------------------------------------------------------------------------------
+
+    update(dt: number, input: Input) {
+        this.acc = Math.min(this.acc + dt, 0.25);
+        while (this.acc >= TICK) {
+            this.tick(input);
+            this.acc -= TICK;
+        }
+        this.alpha = this.acc / TICK;
+    }
+
+    private tick(input: Input) {
+        for (const e of this.ents) {
+            e.px = e.x;
+            e.py = e.y;
+            e.pz = e.z;
+            if (e.flash > 0) e.flash -= TICK;
+        }
+        this.time += TICK;
+        this.stageT += TICK;
+        const s = this.ship;
+
+        if (this.phase === "over") return;
+        if (this.phase === "dead") {
+            stepShip(s, { x: 0, y: 0, fire: false, torpedo: false }, this.boundX);
+            this.moveWorld();
+            this.deadT += TICK;
+            if (this.deadT >= DEAD_PAUSE) {
+                this.phase = "over";
+                this.emit("over", s.x, s.y, 0);
+            }
+            return;
+        }
+
+        // Smoothly narrow the flight box once the trench walls close around the ship.
+        const inside = (this.stage === "trench" || this.stage === "miss" || this.stage === "boom") && this.entryZ > -70;
+        const target = inside ? BOUNDS.trench.x : BOUNDS.wide.x;
+        this.boundX += clamp(target - this.boundX, -9 * TICK, 9 * TICK);
+
+        // Stage speeds: the world only rushes by on the surface and in the trench; stars drift in space.
+        const d = this.wave.d;
+        this.speed =
+            this.stage === "space"
+                ? 34
+                : this.stage === "approach"
+                  ? 44
+                  : this.stage === "surface"
+                    ? d.surfaceSpeed
+                    : this.stage === "trench" || this.stage === "boom"
+                      ? d.trenchSpeed
+                      : this.stage === "miss"
+                        ? d.trenchSpeed * 0.5
+                        : 0;
+        if (this.stage === "boom") this.speed = d.trenchSpeed * Math.max(0.25, 1 - this.stageT / BOOM_SECONDS);
+        this.scroll += this.speed * TICK;
+        this.stageDist += this.speed * TICK;
+        if (this.stage === "trench" || this.stage === "miss" || this.stage === "boom") this.entryZ += this.speed * TICK;
+
+        stepShip(s, input, this.boundX);
+
+        // Firing: lasers (hold), proton torpedo (press).
+        const canFire = this.stage === "space" || this.stage === "surface" || this.stage === "trench";
+        if (input.fire && canFire && s.fireCd <= 0) this.fireLasers();
+        this.fireHeld = input.fire;
+        if (input.torpedo && this.stage === "trench" && s.torpCd <= 0 && !this.ents.some((e) => e.kind === "torpedo"))
+            this.fireTorpedo();
+
+        this.stageLogic();
+        this.moveWorld();
+        this.enemyAI();
+        this.collide();
+        this.updateLock();
+
+        // Remove the spent and the out-of-range.
+        let w = 0;
+        for (const e of this.ents) {
+            // Only free-flying things are culled for being far ahead: ground and trench things spawn far
+            // away on purpose and ride the world toward the ship.
+            const far = e.z < -MAX_Z - 40 && (isEnemy(e.kind) || e.kind === "fireball" || e.kind === "laser");
+            if (e.dead || e.z > 14 + (isObstacle(e.kind) || e.kind === "port" ? 6 : 0) || far || Math.abs(e.x) > 40) continue;
+            this.ents[w++] = e;
+        }
+        this.ents.length = w;
+    }
+
+    private fireLasers() {
+        const s = this.ship;
+        if (this.ents.filter((e) => e.kind === "laser").length > MAX_LASERS - 2) return;
+        s.fireCd = FIRE_CD;
+        const dive = this.stage === "surface" ? -(s.y - 0.5) / 0.5 : 0;
+        const yo = s.gun % 2 === 0 ? 0.38 : -0.38;
+        for (const sx of [-1, 1])
+            this.mk("laser", s.x + sx * 1.05, s.y + yo, -1.6, { vz: -LASER_SPEED, vy: dive, r: 0.35, hp: 1 });
+        s.gun++;
+        if (this.stage === "trench" && this.force) this.force = false;
+        this.emit("laser", s.x, s.y, 0);
+    }
+
+    private fireTorpedo() {
+        const s = this.ship;
+        s.torpCd = TORP_CD;
+        const p = this.port;
+        const aligned =
+            !!p && p.z < -6 && p.z > -TORP_RANGE - 20 && Math.abs(s.x - p.x) < LOCK_ALIGN * 1.7 && Math.abs(s.y - p.y) < LOCK_ALIGN * 1.7;
+        this.mk("torpedo", s.x, s.y - 0.3, -1.4, { vz: -TORP_SPEED, r: 0.4, locked: aligned });
+        this.emit("torpedo", s.x, s.y, 0, { value: aligned ? 1 : 0 });
+    }
+
+    private updateLock() {
+        const p = this.port;
+        const s = this.ship;
+        this.lock =
+            this.stage === "trench" &&
+            !!p &&
+            !p.dead &&
+            p.z > -TORP_RANGE &&
+            p.z < -6 &&
+            Math.abs(s.x - p.x) <= LOCK_ALIGN &&
+            Math.abs(s.y - p.y) <= LOCK_ALIGN;
+        if (this.lock && !this.lastLock) this.emit("lock", p!.x, p!.y, p!.z);
+        this.lastLock = this.lock;
+    }
+
+    // ---- Stage logic ---------------------------------------------------------------------------
+
+    private stageLogic() {
+        const W = this.wave;
+        if (this.stage === "space") {
+            while (this.spawned < W.groups.length && W.groups[this.spawned].t <= this.stageT) {
+                this.spawnGroup(W.groups[this.spawned++]);
+            }
+            if (this.stageT >= W.d.spaceSeconds) {
+                for (const e of this.ents) if (isEnemy(e.kind)) (e.mode = 3), (e.vz = -45);
+                this.setStage("approach");
+            }
+        } else if (this.stage === "approach") {
+            if (this.stageT >= APPROACH_SECONDS) this.setStage(W.surface ? "surface" : "trench");
+        } else if (this.stage === "surface") {
+            if (this.stageDist >= W.d.surfaceLength + 40) {
+                if (this.turretsTotal > 0 && this.turretsLeft === 0) {
+                    this.addScore(POINTS.turrets);
+                    this.emit("bonus", this.ship.x, this.ship.y, 0, { value: POINTS.turrets, kind: "tower" });
+                }
+                this.setStage("trench");
+            }
+        } else if (this.stage === "trench") {
+            const p = this.port;
+            if (p && !p.dead && p.z >= -1) this.missed("flew past");
+        } else if (this.stage === "miss") {
+            if (this.stageT >= MISS_SECONDS && this.phase === "play") {
+                this.attempts++;
+                this.setStage("trench");
+            }
+        } else if (this.stage === "boom") {
+            if (this.stageT >= BOOM_SECONDS) {
+                this.addScore(POINTS.wave);
+                this.load(this.n + 1, "space");
+            }
+        }
+    }
+
+    private missed(why: string) {
+        const p = this.port!;
+        p.dead = false;
+        this.emit("miss", this.ship.x, this.ship.y, p.z, { value: why === "flew past" ? 1 : 0 });
+        this.banner = "MISSED THE PORT";
+        // A shield is lost and the trench must be attempted again.
+        this.loseShield(true);
+        this.ents = this.ents.filter((e) => e.kind !== "torpedo" && e.kind !== "fireball");
+        if (this.phase === "play") this.setStage("miss");
+    }
+
+    private addScore(v: number) {
+        if (!this.demo) this.score += v;
+    }
+
+    private loseShield(force = false) {
+        const s = this.ship;
+        if (this.god) {
+            s.invuln = 1;
+            return;
+        }
+        if (!force && s.invuln > 0) return;
+        s.invuln = 1.5;
+        if (this.shields > 0) {
+            this.shields--;
+            this.emit("hit", s.x, s.y, 0, { value: this.shields });
+        } else {
+            this.phase = "dead";
+            this.deadT = 0;
+            this.emit("die", s.x, s.y, 0);
+        }
+    }
+
+    // ---- World motion and enemies ----------------------------------------------------------------
+
+    private moveWorld() {
+        const sp = this.stage === "space" || this.stage === "approach" ? 0 : this.speed;
+        for (const e of this.ents) {
+            e.t += TICK;
+            if (e.kind === "laser") {
+                e.z += e.vz * TICK;
+                e.y += e.vy * TICK;
+                e.x += e.vx * TICK;
+                if (e.z < -175 || e.y < 0.25) e.dead = true;
+                continue;
+            }
+            if (e.kind === "torpedo") {
+                e.z += e.vz * TICK;
+                const p = this.port;
+                if (e.locked && p) {
+                    const k = Math.min(1, TICK * 3.6);
+                    e.x += (p.x - e.x) * k;
+                    e.y += (p.y - e.y) * k;
+                }
+                if (e.t > 3.2 || e.z < -MAX_Z - 20) e.dead = true;
+                continue;
+            }
+            if (e.kind === "fireball") {
+                if (this.wave.d.homing > 0) {
+                    // Steer a little toward the ship's plane position.
+                    const s = this.ship;
+                    const tz = Math.max(1, -e.z);
+                    const tvx = ((s.x - e.x) / tz) * -e.vz,
+                        tvy = ((s.y - e.y) / tz) * -e.vz;
+                    const k = Math.min(1, TICK * this.wave.d.homing * 1.6);
+                    e.vx += (tvx - e.vx) * k;
+                    e.vy += (tvy - e.vy) * k;
+                }
+                e.x += e.vx * TICK;
+                e.y += e.vy * TICK;
+                e.z += (e.vz + sp * 0.35) * TICK;
+                if (e.y < -1 || e.z > 12) e.dead = true;
+                continue;
+            }
+            if (isEnemy(e.kind)) continue; // moved by enemyAI
+            // Ground and trench things ride the world toward the ship.
+            e.z += sp * TICK;
+        }
+    }
+
+    private enemyAI() {
+        const s = this.ship;
+        const d = this.wave.d;
+        const fireballs = this.ents.filter((e) => e.kind === "fireball").length;
+        let live = fireballs;
+        for (const e of this.ents) {
+            if (e.dead) continue;
+            if (isEnemy(e.kind)) {
+                const spec = SPEC[e.kind];
+                const speed = d.tieSpeed * (e.kind === "interceptor" ? 1.3 : e.kind === "bomber" ? 0.75 : 1);
+                if (e.mode === 0) {
+                    e.z += speed * TICK;
+                    const k = Math.min(1, TICK * 1.8);
+                    e.x += (e.ax - e.x) * k;
+                    e.y += (e.ay - e.y) * k;
+                    if (e.z >= spec.hold) e.mode = 1;
+                } else if (e.mode === 1) {
+                    const wx = e.kind === "interceptor" ? 1.7 : e.kind === "vader" ? 1.0 : 0.9;
+                    const amp = e.kind === "vader" ? 3.2 : e.kind === "interceptor" ? 3.4 : 2.2;
+                    let ax = e.ax,
+                        ay = e.ay;
+                    if (e.kind === "vader") {
+                        // The Dark Lord shadows you.
+                        ax = clamp(s.x * 0.8, -7, 7);
+                        ay = clamp(s.y, 1.5, 6.8);
+                        e.ax += (ax - e.ax) * TICK * 0.9;
+                        e.ay += (ay - e.ay) * TICK * 0.9;
+                    }
+                    e.x += (e.ax + Math.sin(e.t * wx + e.ph) * amp - e.x) * Math.min(1, TICK * 4);
+                    e.y += (e.ay + Math.cos(e.t * wx * 0.8 + e.ph) * amp * 0.45 - e.y) * Math.min(1, TICK * 4);
+                    e.z += Math.sin(e.t * 0.9 + e.ph) * 1.2 * TICK;
+                    e.cool -= TICK;
+                    if (e.cool <= 0 && live < MAX_FIREBALLS) {
+                        e.cool = d.fireEvery * spec.fire * (0.75 + this.r() * 0.6);
+                        this.enemyFire(e, e.kind === "vader" ? 2 : 1);
+                        live++;
+                    }
+                    e.dwell -= TICK;
+                    if (e.dwell <= 0) {
+                        e.mode = this.r() < 0.5 ? 2 : 3;
+                        e.vz = e.mode === 3 ? -45 : speed;
+                    }
+                } else if (e.mode === 2) {
+                    // Break past the ship.
+                    e.vz = Math.min(70, e.vz + 50 * TICK);
+                    e.z += e.vz * TICK;
+                    e.x += Math.sign(e.x || 1) * 3 * TICK;
+                } else {
+                    e.z += e.vz * TICK;
+                    e.x += Math.sign(e.x || 1) * 2 * TICK;
+                    e.y += (6 - e.y) * TICK * 0.5;
+                    if (e.z < -MAX_Z) e.dead = true;
+                }
+                continue;
+            }
+            // Ground turrets and trench guns.
+            if (e.kind === "tower") {
+                if (e.z > -95) e.rise = Math.min(1, e.rise + TICK * 1.2);
+                if (e.rise >= 1 && e.z < -22 && e.z > -105) {
+                    e.cool -= TICK;
+                    if (e.cool <= 0 && live < MAX_FIREBALLS) {
+                        e.cool = d.fireEvery * 1.5 * (0.8 + this.r() * 0.5);
+                        this.groundFire(e, TOWER_H * e.rise);
+                        live++;
+                    }
+                }
+            } else if (e.kind === "bunker") {
+                e.rise = 1;
+                if (e.z < -24 && e.z > -105) {
+                    e.cool -= TICK;
+                    if (e.cool <= 0 && live < MAX_FIREBALLS) {
+                        e.cool = d.fireEvery * 1.7 * (0.8 + this.r() * 0.5);
+                        this.groundFire(e, 1.4);
+                        live++;
+                    }
+                }
+            } else if (e.kind === "wallgun") {
+                if (e.z < -26 && e.z > -105) {
+                    e.cool -= TICK;
+                    if (e.cool <= 0 && live < MAX_FIREBALLS) {
+                        e.cool = d.fireEvery * 1.4 * (0.8 + this.r() * 0.5);
+                        this.groundFire(e, e.y);
+                        live++;
+                    }
+                }
+            } else if (e.kind === "mine") {
+                // A seeker: bobs, then drifts toward the ship's line once it is close.
+                e.y = e.ay + Math.sin(e.t * 2 + e.ph) * 0.5;
+                if (e.z > -70) e.x += clamp(s.x - e.x, -1, 1) * 1.6 * TICK;
+            }
+        }
+    }
+
+    private aimFireball(x: number, y: number, z: number, speed: number) {
+        const s = this.ship;
+        const dx = s.x - x,
+            dy = s.y - y,
+            dz = 0 - z;
+        // Time to reach the ship's plane (the world also rides toward it on the surface and in the trench).
+        const t = Math.max(0.2, dz / (speed + (this.stage === "space" ? 0 : this.speed * 0.35)));
+        const e = this.mk("fireball", x, y, z, { r: 0.55, hp: 1 });
+        e.vx = dx / t;
+        e.vy = dy / t;
+        e.vz = speed;
+        return e;
+    }
+
+    private enemyFire(e: Ent, burst: number) {
+        const sp = this.wave.d.fireballSpeed;
+        this.aimFireball(e.x, e.y - 0.2, e.z + 1, sp);
+        if (burst > 1) {
+            const f = this.aimFireball(e.x, e.y - 0.2, e.z + 4, sp * 1.1);
+            f.vx += (this.r() - 0.5) * 3;
+        }
+        this.emit("fireball", e.x, e.y, e.z);
+    }
+
+    private groundFire(e: Ent, muzzleY: number) {
+        this.aimFireball(e.x, Math.max(0.6, muzzleY), e.z, this.wave.d.fireballSpeed * 0.95);
+        this.emit("fireball", e.x, muzzleY, e.z);
+    }
+
+    // ---- Collisions ------------------------------------------------------------------------------
+
+    private extent(e: Ent): [number, number] {
+        if (e.kind === "tower") return [0, TOWER_H * Math.max(0.2, e.rise)];
+        if (e.kind === "bunker") return [0, BUNKER_H];
+        return [e.y - e.r, e.y + e.r];
+    }
+
+    private collide() {
+        const s = this.ship;
+        const lasers = this.ents.filter((e) => e.kind === "laser" && !e.dead);
+        for (const L of lasers) {
+            for (const T of this.ents) {
+                if (T.dead || T.kind === "laser" || T.kind === "torpedo" || T.kind === "port") continue;
+                if (isObstacle(T.kind)) {
+                    // Bars, gates and pillars stop shots (with a spark).
+                    if (L.pz + THICK >= T.z && L.z - THICK <= T.z && blocks(T, L.x, L.y, 0.1)) {
+                        L.dead = true;
+                        this.emit("spark", L.x, L.y, T.z);
+                        break;
+                    }
+                    continue;
+                }
+                const hz = T.kind === "fireball" ? 1.2 : T.kind === "tower" || T.kind === "bunker" ? 2 : 1.4;
+                if (!(L.pz + hz >= T.z && L.z - hz <= T.z)) continue;
+                const [y0, y1] = this.extent(T);
+                const rr = T.kind === "fireball" ? 0.95 : T.r + 0.4;
+                if (Math.abs(L.x - T.x) > rr || L.y < y0 - 0.4 || L.y > y1 + 0.4) continue;
+                L.dead = true;
+                this.damage(T, 1);
+                break;
+            }
+        }
+
+        // The torpedo against the exhaust port.
+        const p = this.port;
+        for (const Tq of this.ents) {
+            if (Tq.kind !== "torpedo" || Tq.dead || !p || p.dead) continue;
+            if (Tq.z <= p.z + 0.4 && Tq.pz >= p.pz - 0.4) {
+                const hit = Math.abs(Tq.x - p.x) <= PORT_TOL && Math.abs(Tq.y - p.y) <= PORT_TOL;
+                Tq.dead = true;
+                if (hit) this.portHit(p);
+                else {
+                    this.emit("spark", Tq.x, Tq.y, p.z);
+                    this.missed("hit the wall");
+                }
+            }
+        }
+
+        if (this.ship.invuln > 0 && !this.god) return;
+        // The ship against everything that crosses its plane.
+        for (const e of this.ents) {
+            if (e.dead || e.kind === "laser" || e.kind === "torpedo" || e.kind === "port" || e.kind === "wallgun") continue;
+            if (!(e.pz - THICK <= 0 && e.z + THICK >= 0) && !(e.z - THICK <= 0 && e.pz + THICK >= 0)) continue;
+            let hit = false;
+            if (e.kind === "fireball") {
+                const span = e.z - e.pz;
+                const f = span !== 0 ? clamp((0 - e.pz) / span, 0, 1) : 0;
+                const cx = e.px + (e.x - e.px) * f,
+                    cy = e.py + (e.y - e.py) * f;
+                hit = Math.hypot(cx - s.x, cy - s.y) < SHIP_R + e.r;
+            } else if (isObstacle(e.kind)) hit = blocks(e, s.x, s.y, SHIP_R * 0.85);
+            else if (e.kind === "tower") hit = Math.abs(s.x - e.x) < e.r + SHIP_R * 0.7 && s.y - SHIP_R * 0.5 < TOWER_H * e.rise;
+            else if (e.kind === "bunker") hit = Math.abs(s.x - e.x) < e.r + SHIP_R * 0.7 && s.y - SHIP_R * 0.5 < BUNKER_H;
+            else hit = Math.hypot(s.x - e.x, s.y - e.y) < SHIP_R + e.r * 0.7;
+            if (!hit) continue;
+            if (isEnemy(e.kind) || e.kind === "mine" || e.kind === "fireball") {
+                e.dead = true;
+                this.emit(e.kind === "fireball" ? "pop" : "kill", e.x, e.y, e.z, { kind: e.kind });
+            }
+            this.loseShield();
+            if (this.phase !== "play") return;
+        }
+        // Flying into the exhaust port's bulkhead is a miss.
+        if (p && !p.dead && p.pz - 0.8 < 0 && p.z + 0.8 >= 0 && this.stage === "trench") this.missed("hit the wall");
+    }
+
+    private damage(e: Ent, n: number) {
+        e.hp -= n;
+        e.flash = 0.12;
+        if (e.hp > 0) return;
+        e.dead = true;
+        if (e.kind === "fireball") {
+            this.addScore(POINTS.fireball);
+            this.emit("pop", e.x, e.y, e.z, { kind: e.kind, value: POINTS.fireball });
+            return;
+        }
+        const pts = (POINTS as Record<string, number>)[e.kind] ?? 0;
+        this.addScore(pts);
+        if (e.kind === "tower" || e.kind === "bunker") this.turretsLeft--;
+        this.emit("kill", e.x, e.y + (e.kind === "tower" ? TOWER_H * 0.5 : 0), e.z, { kind: e.kind, value: pts });
+    }
+
+    private portHit(p: Ent) {
+        p.dead = true;
+        this.emit("port", p.x, p.y, p.z, { value: POINTS.port });
+        this.addScore(POINTS.port);
+        if (this.force) {
+            this.addScore(POINTS.force);
+            this.emit("force", this.ship.x, this.ship.y, 0, { value: POINTS.force });
+        }
+        // A bonus shield, to a maximum of six.
+        if (this.shields < MAX_SHIELDS) {
+            this.shields++;
+            this.emit("shield", this.ship.x, this.ship.y, 0, { value: this.shields });
+        }
+        this.ents = this.ents.filter((e) => e.kind !== "fireball" && e.kind !== "mine" && e.kind !== "wallgun");
+        this.banner = "THE DEATH STAR IS DESTROYED";
+        this.setStage("boom");
+    }
+
+    /** Where the trench wall's inner face is (for the view). */
+    static readonly TRENCH_HALF = TRENCH_HALF;
+}

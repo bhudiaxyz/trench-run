@@ -1,0 +1,678 @@
+/**
+ * View — the three.js scene: reads the Game each frame and draws it. It never changes the Game.
+ *
+ * Purpose
+ *   Turns the simulation into the 2.5D picture: the ship on its flat plane (a chase camera behind it,
+ *   or a cockpit view), the world rushing toward it along -z, in voxel pixel art with HDR glow and bloom.
+ *
+ * Operations
+ *   - constructor(host, tierSettings): renderer, HDR composer (RenderPass -> UnrealBloomPass ->
+ *     OutputPass), lights, fog, backdrop, terrain, effects, the X-wing, the reticle and port marker.
+ *   - resize(): on host resize; sets the pixel ratio from the tier and budget, and the camera's field of
+ *     view and distance so the whole flight box stays on screen (wider on tall, narrow phones).
+ *   - sync(game, dt): one frame. Applies a new wave's sector, places the ship (banking, S-foils, flames),
+ *     poses every entity (pooled models, instanced fireballs and lasers), scrolls the terrain, drives the
+ *     backdrop per stage (Death Star, message, planet), moves the camera and renders.
+ *   - event(e, data, game): turns a GameEvent into effects: explosions, sparks, shake.
+ *   - project(x, y, z): world to screen, for floating score text.
+ *   - degrade(): one step down in quality for the Governor (resolution, then bloom, then dust).
+ *   - warmup(): compile every shader before play.
+ *   - cockpit: camera mode (false chase, true first person). threat: 0..1, how close a blocking
+ *     obstacle on the ship's line is (main.ts ticks a warning sound from it).
+ *
+ * Highlights
+ *   - Obstacles on a collision course glow red and pulse (an idea from KR48VR/deathstar-trench-run).
+ *   - Models are pooled by kind; per-obstacle models (gates, catwalks, pillars, the port) are built
+ *     when first seen and disposed when gone.
+ *   - Render interpolation: every entity keeps its previous tick position; the view blends by game.alpha.
+ *
+ * See also: render/models.ts, render/backdrop.ts, render/terrain.ts, fx/effects.ts, core/game.ts;
+ * DESIGN.md "10. Rendering".
+ */
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { APPROACH_SECONDS, BOOM_SECONDS, blocks, type Ent, type EntKind, type EventData, type Game, type GameEvent } from "../core/game";
+import { COLORS, type Sector } from "../core/palette";
+import { SHIP_R } from "../core/physics";
+import { Effects } from "../fx/effects";
+import { DeathStar, DustField, SpaceSky, VoxelPlanet, VoxelText } from "./backdrop";
+import {
+    catwalkModel,
+    fireballGeometry,
+    gateModel,
+    glowMaterials,
+    MODELS,
+    pillarModel,
+    portModel,
+    torpedoGeometry,
+    xwingModel,
+    type ModelId,
+} from "./models";
+import { SurfaceField, TrenchField } from "./terrain";
+import type { TierSettings } from "./tier";
+import { blend, hdr, idlePose, disposeObject, type Character, type PoseState } from "./voxel";
+
+const BLOOM_STRENGTH = 0.85;
+const FOV = 58;
+const SHIP_SCALE = 0.8;
+const MAX_SHOTS = 64;
+
+/** Display scale per model kind (the models are authored small; hitboxes are in world units). */
+const SCALE: Partial<Record<EntKind, [number, number, number]>> = {
+    tie: [1.5, 1.5, 1.5],
+    interceptor: [1.5, 1.5, 1.5],
+    bomber: [1.4, 1.4, 1.4],
+    vader: [1.6, 1.6, 1.6],
+    mine: [1.2, 1.2, 1.2],
+    bunker: [1.6, 1, 1.6],
+    tower: [1.6, 1, 1.6],
+    wallgun: [1.3, 1.3, 1.3],
+};
+const POOLED: EntKind[] = ["tie", "interceptor", "bomber", "vader", "mine", "bunker", "tower", "wallgun"];
+/** Entity kinds whose model has another name. */
+const MODEL_OF: Partial<Record<EntKind, ModelId>> = { mine: "probe" };
+const BLAST_COLOR: Partial<Record<EntKind, number>> = {
+    tie: COLORS.impGlow,
+    interceptor: COLORS.impLens,
+    bomber: COLORS.impLens,
+    vader: 0xff4a4a,
+    bunker: COLORS.fireball,
+    tower: COLORS.fireball,
+    wallgun: COLORS.fireball,
+    mine: COLORS.impLens,
+    fireball: COLORS.fireball,
+};
+const BLAST_SCALE: Partial<Record<EntKind, number>> = {
+    tie: 1,
+    interceptor: 0.9,
+    bomber: 1.5,
+    vader: 2,
+    bunker: 1.2,
+    tower: 1.5,
+    wallgun: 0.9,
+    mine: 0.9,
+};
+
+interface Live {
+    c: Character;
+    kind: EntKind;
+    pooled: boolean;
+    glow?: THREE.MeshBasicMaterial[];
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+export class View {
+    readonly renderer: THREE.WebGLRenderer;
+    readonly scene = new THREE.Scene();
+    readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 1500);
+    private composer: EffectComposer;
+    private bloom?: UnrealBloomPass;
+    private dprScale = 1;
+    private lost = false;
+    /** Called when the GPU context is lost (main.ts pauses the run). */
+    onContextLost = () => {};
+
+    private sky = new SpaceSky();
+    private planet = new VoxelPlanet();
+    private deathStar = new DeathStar();
+    private text = new VoxelText();
+    private dust: DustField;
+    private surface = new SurfaceField();
+    private trench = new TrenchField();
+    private effects: Effects;
+    private hemi = new THREE.HemisphereLight(0xffffff, 0x223344, 1.5);
+    private sun = new THREE.DirectionalLight(0xffffff, 2.4);
+
+    private ship: Character = xwingModel();
+    private shipRoot = new THREE.Group();
+    private reticle = new THREE.Group();
+    private portMarker = new THREE.Group();
+    private markerMats: THREE.MeshBasicMaterial[] = [];
+
+    private live = new Map<number, Live>();
+    private pool = new Map<EntKind, Character[]>();
+    private fireballs: THREE.InstancedMesh;
+    private lasers: THREE.InstancedMesh;
+    private torpedo: THREE.Mesh;
+    private dummy = new THREE.Object3D();
+
+    private sectorN = -1;
+    private t = 0;
+    private roll = 0;
+    private pitch = 0;
+    private open = 1;
+    private shake = 0;
+    private trailFlip = 0;
+    private lastStage = "";
+    private boomClock = 0;
+    private camPos = new THREE.Vector3(0, 5, 10);
+    private camLook = new THREE.Vector3(0, 3.5, -30);
+    private shipVisible = true;
+
+    /** Camera mode: false = chase, true = cockpit. */
+    cockpit = false;
+    /** 0..1: how close a blocking obstacle on the ship's line is. */
+    threat = 0;
+
+    constructor(
+        host: HTMLElement,
+        private ts: TierSettings
+    ) {
+        this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.05;
+        // Trench walls and the surface are cut by clipping planes in their materials.
+        this.renderer.localClippingEnabled = true;
+        host.append(this.renderer.domElement);
+        // Mobile browsers drop the GPU context under memory pressure or in the background. Calling
+        // preventDefault lets it be restored; until then nothing renders, and main.ts pauses the run.
+        const el = this.renderer.domElement;
+        el.addEventListener("webglcontextlost", (e) => {
+            e.preventDefault();
+            this.lost = true;
+            this.onContextLost();
+        });
+        el.addEventListener("webglcontextrestored", () => (this.lost = false));
+
+        this.scene.fog = new THREE.Fog(0x05070f, 40, 190);
+        this.sun.position.set(-6, 10, 8);
+        this.scene.add(this.hemi, this.sun, this.sky.mesh, this.planet.group, this.deathStar.group, this.text.group);
+
+        this.dust = new DustField(ts.particles);
+        this.scene.add(this.dust.lines, this.surface.group, this.trench.group);
+        this.effects = new Effects(this.scene);
+
+        // The player's X-wing.
+        this.shipRoot.scale.setScalar(SHIP_SCALE);
+        this.shipRoot.add(this.ship.group);
+        this.scene.add(this.shipRoot);
+
+        // Aim reticle and the port's lock marker: square brackets of glowing bars.
+        const bar = (w: number, h: number, x: number, y: number, g: THREE.Group, c: number) => {
+            const m = new THREE.MeshBasicMaterial({ color: hdr(c, 2.4), toneMapped: false, fog: false });
+            const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), m);
+            b.position.set(x, y, 0);
+            g.add(b);
+            this.markerMats.push(m);
+            return m;
+        };
+        const ringOf = (g: THREE.Group, s: number, t: number, c: number) => {
+            bar(s * 2 + t, t, 0, s, g, c);
+            bar(s * 2 + t, t, 0, -s, g, c);
+            bar(t, s * 2 + t, s, 0, g, c);
+            bar(t, s * 2 + t, -s, 0, g, c);
+        };
+        ringOf(this.reticle, 0.55, 0.06, COLORS.gold);
+        bar(0.1, 0.1, 0, 0, this.reticle, COLORS.gold);
+        ringOf(this.portMarker, 1.25, 0.1, COLORS.warn);
+        this.portMarker.visible = false;
+        this.scene.add(this.reticle, this.portMarker);
+
+        // Instanced projectiles.
+        this.fireballs = new THREE.InstancedMesh(
+            fireballGeometry(),
+            new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+            MAX_SHOTS
+        );
+        this.lasers = new THREE.InstancedMesh(
+            new THREE.BoxGeometry(0.11, 0.11, 2.8),
+            new THREE.MeshBasicMaterial({ color: hdr(COLORS.laser, 3.2), toneMapped: false }),
+            MAX_SHOTS
+        );
+        for (const m of [this.fireballs, this.lasers]) {
+            m.frustumCulled = false;
+            m.count = 0;
+            this.scene.add(m);
+        }
+        this.torpedo = new THREE.Mesh(
+            torpedoGeometry(),
+            new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
+        );
+        this.torpedo.visible = false;
+        this.scene.add(this.torpedo);
+
+        // HDR (half-float) target where the GPU can render to it; some older Android GPUs can't, and
+        // would show nothing, so they get 8-bit (glows clip a little, everything else is the same).
+        const ext = this.renderer.extensions;
+        const hdrOk = ext.has("EXT_color_buffer_float") || ext.has("EXT_color_buffer_half_float");
+        const target = new THREE.WebGLRenderTarget(1, 1, {
+            type: hdrOk ? THREE.HalfFloatType : THREE.UnsignedByteType,
+            samples: ts.msaa,
+        });
+        this.composer = new EffectComposer(this.renderer, target);
+        this.composer.addPass(new RenderPass(this.scene, this.camera));
+        if (ts.bloom) {
+            const b = new UnrealBloomPass(new THREE.Vector2(1, 1), BLOOM_STRENGTH, 0.45, 0.8);
+            this.composer.addPass(b);
+            this.bloom = b;
+        }
+        this.composer.addPass(new OutputPass());
+        this.resize();
+        // The host's size is set by CSS (on portrait phones it leaves room for the controls).
+        new ResizeObserver(() => this.resize()).observe(host);
+    }
+
+    resize() {
+        const host = this.renderer.domElement.parentElement!;
+        const w = Math.max(1, host.clientWidth),
+            h = Math.max(1, host.clientHeight);
+        // DPR: the tier cap, lowered further to keep big screens under the pixel budget, times the governor's scale.
+        const budget = Math.sqrt(this.ts.maxPixels / (w * h));
+        this.renderer.setPixelRatio(Math.max(0.6, Math.min(devicePixelRatio, this.ts.dprCap, budget) * this.dprScale));
+        this.renderer.setSize(w, h);
+        this.composer.setPixelRatio(this.renderer.getPixelRatio());
+        this.composer.setSize(w, h);
+        this.camera.aspect = w / h;
+        this.reframe();
+    }
+
+    private camDist = 9.5;
+    /** Field of view and chase distance: keep the whole flight box on screen, even on a tall phone. */
+    private reframe() {
+        const aspect = this.camera.aspect;
+        const fov = this.cockpit ? 72 : aspect >= 1.2 ? FOV : clamp(FOV + (1.2 - aspect) * 40, FOV, 80);
+        this.camera.fov = fov;
+        const tan = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+        const needHalfW = 7.4;
+        this.camDist = Math.max(9.5, needHalfW / (tan * aspect));
+        this.camera.updateProjectionMatrix();
+    }
+
+    setCockpit(on: boolean) {
+        if (this.cockpit === on) return;
+        this.cockpit = on;
+        this.reframe();
+    }
+
+    /** One step down in quality for the Governor: resolution (x0.8 a step to DPR 1), then bloom, then dust. */
+    degrade(): boolean {
+        const step = (what: string) => (console.info(`[trench-run] smoother frames: ${what}`), true);
+        if (this.renderer.getPixelRatio() > 1.01) {
+            this.dprScale *= 0.8;
+            this.resize();
+            return step(`resolution x${this.renderer.getPixelRatio().toFixed(2)}`);
+        }
+        if (this.bloom?.enabled) return ((this.bloom.enabled = false), step("bloom off"));
+        if (this.dust.lines.visible) return ((this.dust.lines.visible = false), step("dust off"));
+        return false;
+    }
+
+    /** Compile every shader in the scene, and render once through the composer, before play. */
+    async warmup() {
+        await this.renderer.compileAsync(this.scene, this.camera);
+        this.composer.render();
+        this.effects.clear();
+    }
+
+    /** World position to screen pixels in the host (for floating text). */
+    project(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+        const v = new THREE.Vector3(x, y, z).project(this.camera);
+        const el = this.renderer.domElement;
+        return {
+            x: ((v.x + 1) / 2) * el.clientWidth,
+            y: ((1 - v.y) / 2) * el.clientHeight,
+            visible: v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1,
+        };
+    }
+
+    // ---- Sector ------------------------------------------------------------------------------------
+
+    private applySector(s: Sector, n: number, message: string[]) {
+        this.sectorN = n;
+        this.sky.setSector(s);
+        this.planet.setSector(s, 1000 + n);
+        this.deathStar.setSector(s);
+        this.surface.setSector(s);
+        this.trench.setSector(s);
+        this.text.set(message, s.glow);
+        this.hemi.color.setHex(s.sky);
+        this.hemi.groundColor.setHex(s.ground);
+        this.sun.color.setHex(s.sun);
+        (this.scene.fog as THREE.Fog).color.setHex(s.ground).multiplyScalar(0.45);
+        this.dust.setColor(s.star);
+        // Far scenery: a planet off to one side, the Death Star on the other.
+        this.planet.group.position.set(190, 70, -560);
+        this.planet.group.scale.setScalar(7.5);
+        this.deathStar.group.position.set(-70, 42, -400);
+        // Gate and catwalk glow come from the sector; rebuild any live per-obstacle models.
+        this.live.forEach((l, id) => {
+            if (l.pooled) return;
+            this.scene.remove(l.c.group);
+            disposeObject(l.c.group);
+            this.live.delete(id);
+        });
+    }
+
+    // ---- Events ------------------------------------------------------------------------------------
+
+    event(e: GameEvent, d: EventData, game: Game) {
+        const fx = this.effects;
+        if (e === "fireball") fx.sparks(d.x, d.y, d.z, COLORS.fireball, 3);
+        else if (e === "pop") {
+            fx.sparks(d.x, d.y, d.z, COLORS.fireball, 8);
+            fx.ring(d.x, d.y, d.z, COLORS.fireball, 0.8);
+        } else if (e === "kill") {
+            const k = d.kind ?? "tie";
+            fx.blast(d.x, d.y, d.z, BLAST_COLOR[k] ?? COLORS.fireball, BLAST_SCALE[k] ?? 1);
+            this.shake = Math.max(this.shake, 0.12 + (BLAST_SCALE[k] ?? 1) * 0.08);
+        } else if (e === "spark") fx.sparks(d.x, d.y, d.z + 1, COLORS.gold, 6);
+        else if (e === "hit") {
+            this.shake = 0.7;
+            fx.sparks(game.ship.x, game.ship.y, 0, COLORS.warn, 14);
+        } else if (e === "shield") fx.ring(game.ship.x, game.ship.y, 0, COLORS.torpedo, 2.5);
+        else if (e === "port") {
+            fx.blast(d.x, d.y, d.z, COLORS.port, 3.6);
+            fx.ring(d.x, d.y, d.z, 0xffffff, 6);
+            this.shake = 1.4;
+            this.boomClock = 0;
+        } else if (e === "miss") {
+            fx.blast(d.x, d.y, d.z, COLORS.warn, 1.6);
+            this.shake = 0.9;
+        } else if (e === "die") {
+            fx.blast(game.ship.x, game.ship.y, 0, COLORS.engine, 2.6);
+            fx.ring(game.ship.x, game.ship.y, 0, 0xffffff, 4);
+            this.shake = 1.2;
+            this.shipVisible = false;
+        } else if (e === "force") fx.ring(game.ship.x, game.ship.y, 0, COLORS.gold, 5);
+    }
+
+    // ---- Models ------------------------------------------------------------------------------------
+
+    private acquire(e: Ent, game: Game): Live {
+        const kind = e.kind;
+        const glow = game.sector.glow;
+        let c: Character | undefined;
+        const pooled = POOLED.includes(kind);
+        if (pooled) c = this.pool.get(kind)?.pop() ?? MODELS[MODEL_OF[kind] ?? (kind as ModelId)]();
+        else if (kind === "catwalk") c = catwalkModel(glow);
+        else if (kind === "gate") c = gateModel(e.x, e.y, e.w, e.h, glow);
+        else if (kind === "pillar") c = pillarModel(e.w, glow);
+        else c = portModel(e.x, e.y);
+        const live: Live = { c, kind, pooled };
+        if (kind === "catwalk" || kind === "gate" || kind === "pillar") live.glow = glowMaterials(c.group);
+        const s = SCALE[kind];
+        if (s) c.group.scale.set(s[0], s[1], s[2]);
+        this.scene.add(c.group);
+        return live;
+    }
+
+    private release(l: Live) {
+        this.scene.remove(l.c.group);
+        if (l.pooled) {
+            let list = this.pool.get(l.kind);
+            if (!list) this.pool.set(l.kind, (list = []));
+            list.push(l.c);
+        } else disposeObject(l.c.group);
+    }
+
+    /** Remove every live model (a new run). */
+    reset() {
+        this.live.forEach((l) => this.release(l));
+        this.live.clear();
+        this.effects.clear();
+        this.shipVisible = true;
+        this.sectorN = -1;
+    }
+
+    // ---- Frame -------------------------------------------------------------------------------------
+
+    sync(game: Game, dt: number) {
+        this.t += dt;
+        const t = this.t;
+        const a = game.alpha;
+        if (this.sectorN !== game.n) this.applySector(game.sector, game.n, game.wave.message);
+        const stage = game.stage;
+        const s = game.ship;
+        const sx = lerp(s.px, s.x, a),
+            sy = lerp(s.py, s.y, a);
+
+        // New stage: a swoosh of motion is handled by sfx; reset the finale clock and the Death Star.
+        if (stage !== this.lastStage) {
+            if (stage === "space") this.deathStar.reset();
+            if (stage === "boom") this.boomClock = 0;
+            this.lastStage = stage;
+        }
+
+        // ---- The ship
+        const k = blend(dt, 8);
+        this.roll += (clamp(s.vx * 0.075, -0.75, 0.75) - this.roll) * k;
+        this.pitch += (clamp(s.vy * 0.035, -0.35, 0.35) - this.pitch) * k;
+        this.open += ((stage === "approach" ? 0.25 : 1) - this.open) * blend(dt, 4);
+        const showShip = this.shipVisible && game.phase !== "over" && !this.cockpit;
+        const blink = s.invuln > 0 && !game.god && Math.floor(t * 14) % 2 === 0;
+        this.shipRoot.visible = showShip && !blink;
+        this.shipRoot.position.set(sx, sy, 0);
+        const pose: PoseState = {
+            dt,
+            t,
+            roll: this.roll,
+            pitch: this.pitch,
+            open: this.open,
+            thrust: clamp(0.5 + game.speed / 140, 0.5, 1),
+            aux: 0,
+            flash: s.invuln > 1.2 && !game.god ? 0.7 : 0,
+        };
+        this.ship.pose(pose);
+        if (showShip && dt > 0) {
+            this.trailFlip ^= 1;
+            if (this.trailFlip) for (const ox of [-1.15, 1.15]) for (const oy of [-0.45, 0.45]) this.effects.trail(sx + ox, sy + oy, 1.4, COLORS.engine);
+        }
+        this.reticle.visible = game.phase === "play" && (stage === "space" || stage === "surface" || stage === "trench");
+        this.reticle.position.set(sx, sy, -22);
+        this.reticle.scale.setScalar(2.2 + 0.12 * Math.sin(t * 6));
+
+        // ---- Entities
+        this.syncEntities(game, a, dt, sx, sy);
+
+        // ---- Terrain and backdrop per stage
+        this.syncBackdrop(game, dt);
+
+        // ---- Effects, camera, render
+        this.effects.update(dt);
+        this.shake = Math.max(0, this.shake - dt * 2.2);
+        this.moveCamera(sx, sy, dt);
+        if (!this.lost) this.composer.render();
+    }
+
+    private syncEntities(game: Game, a: number, dt: number, sx: number, sy: number) {
+        const ship = game.ship;
+        const seen = new Set<number>();
+        let nl = 0,
+            nf = 0;
+        let threat = 0;
+        let portEnt: Ent | undefined;
+        let torp: Ent | undefined;
+        const d = this.dummy;
+        for (const e of game.ents) {
+            const x = lerp(e.px, e.x, a),
+                y = lerp(e.py, e.y, a),
+                z = lerp(e.pz, e.z, a);
+            if (e.kind === "laser") {
+                if (nl >= MAX_SHOTS) continue;
+                d.position.set(x, y, z);
+                d.rotation.set(Math.atan2(-e.vy, e.vz), 0, 0);
+                d.scale.setScalar(1);
+                d.updateMatrix();
+                this.lasers.setMatrixAt(nl++, d.matrix);
+                continue;
+            }
+            if (e.kind === "fireball") {
+                if (nf >= MAX_SHOTS) continue;
+                d.position.set(x, y, z);
+                d.rotation.set(this.t * 3 + e.id, this.t * 4, 0);
+                d.scale.setScalar(1 + 0.15 * Math.sin(this.t * 18 + e.id));
+                d.updateMatrix();
+                this.fireballs.setMatrixAt(nf++, d.matrix);
+                continue;
+            }
+            if (e.kind === "torpedo") {
+                torp = e;
+                this.torpedo.position.set(x, y, z);
+                this.torpedo.rotation.z = this.t * 12;
+                continue;
+            }
+            if (z < -230) continue; // far beyond the fog: not worth a model yet
+            let l = this.live.get(e.id);
+            if (!l) this.live.set(e.id, (l = this.acquire(e, game)));
+            seen.add(e.id);
+            const g = l.c.group;
+            g.position.set(x, 0, z);
+            const base: PoseState = idlePose(this.t + e.id);
+            base.dt = dt;
+            base.flash = e.flash > 0 ? 0.6 : 0;
+            if (e.kind === "tie" || e.kind === "interceptor" || e.kind === "bomber" || e.kind === "vader") {
+                g.position.y = y;
+                g.rotation.y = Math.PI;
+                base.roll = clamp((e.x - e.px) * 3.2, -0.8, 0.8);
+                base.pitch = clamp((e.y - e.py) * -1.5, -0.4, 0.4);
+            } else if (e.kind === "mine") {
+                g.position.y = y;
+            } else if (e.kind === "bunker") {
+                g.rotation.y = Math.PI;
+                base.open = e.rise;
+            } else if (e.kind === "tower") {
+                g.rotation.y = Math.PI;
+                base.open = e.rise;
+                base.aux = clamp(Math.atan2(sx - e.x, Math.max(1, -e.z)), -1.1, 1.1);
+            } else if (e.kind === "wallgun") {
+                g.position.set(e.ax, e.y, z);
+                const dx = sx - e.ax,
+                    dz = -e.z;
+                g.rotation.y = e.ax > 0 ? Math.PI : 0;
+                base.aux = clamp(e.ax > 0 ? Math.atan2(dz, -dx) : Math.atan2(-dz, dx), -0.9, 0.9);
+            } else if (e.kind === "catwalk") {
+                g.position.set(0, e.y, z);
+            } else if (e.kind === "gate" || e.kind === "port") {
+                g.position.set(0, 0, z);
+                if (e.kind === "port") portEnt = e;
+            } else if (e.kind === "pillar") {
+                g.position.set(e.x, 0, z);
+            }
+            // Collision warning: an obstacle on the ship's line glows red and pulses as it closes in.
+            if (l.glow && z > -75 && z < 2) {
+                const on = blocks(e, ship.x, ship.y, SHIP_R * 1.5);
+                const w = on ? clamp(1 - -z / 75, 0.2, 1) * (0.65 + 0.35 * Math.sin(this.t * 14)) : 0;
+                for (const m of l.glow) m.color.setRGB(1, 1 - 0.85 * w, 1 - 0.9 * w);
+                if (on) threat = Math.max(threat, clamp(1 - -z / 60, 0, 1));
+            }
+            l.c.pose(base);
+        }
+        // Return the models of entities that are gone.
+        this.live.forEach((l, id) => {
+            if (!seen.has(id)) {
+                this.release(l);
+                this.live.delete(id);
+            }
+        });
+        this.lasers.count = nl;
+        this.fireballs.count = nf;
+        this.lasers.instanceMatrix.needsUpdate = true;
+        this.fireballs.instanceMatrix.needsUpdate = true;
+        this.torpedo.visible = !!torp;
+        this.threat = threat;
+
+        // The port's lock marker: brackets that close in and turn green when the shot is lined up.
+        const showMarker = !!portEnt && !portEnt.dead && game.stage === "trench" && portEnt.z > -150;
+        this.portMarker.visible = showMarker;
+        if (showMarker && portEnt) {
+            this.portMarker.position.set(portEnt.x, portEnt.y, portEnt.z + 1);
+            const near = clamp(1 - -portEnt.z / 150, 0, 1);
+            this.portMarker.scale.setScalar(1 + (1 - near) * 1.2);
+            const c = game.lock ? hdr(COLORS.port, 3) : hdr(COLORS.warn, 2.4);
+            for (const m of this.markerMats.slice(this.markerMats.length - 4)) m.color.copy(c);
+        }
+        // The reticle turns green on a lock.
+        for (const m of this.markerMats.slice(0, 5)) m.color.copy(game.lock ? hdr(COLORS.port, 2.8) : hdr(COLORS.gold, 2.4));
+    }
+
+    private syncBackdrop(game: Game, dt: number) {
+        const stage = game.stage;
+        const pulse = 0.85 + 0.25 * Math.sin(this.t * 3);
+        const frac = game.stageT;
+
+        // The Death Star: looms during the dogfight, fills the sky on the approach, sinks under the horizon
+        // as the surface rises, and bursts at the end.
+        const ds = this.deathStar.group;
+        let dsVisible = false;
+        if (stage === "space") {
+            dsVisible = true;
+            const p = clamp(frac / game.wave.d.spaceSeconds, 0, 1);
+            ds.position.set(-70, 42, lerp(-420, -360, p));
+        } else if (stage === "approach") {
+            dsVisible = true;
+            const u = clamp(frac / APPROACH_SECONDS, 0, 1);
+            const sink = clamp((u - 0.7) / 0.3, 0, 1);
+            ds.position.set(lerp(-70, -20, u), lerp(42, 30, u) - sink * sink * 120, lerp(-360, -150, u));
+        } else if (stage === "boom") {
+            dsVisible = true;
+            this.boomClock += dt;
+            ds.position.set(-20, 38, -170);
+            this.deathStar.explode(clamp(this.boomClock / (BOOM_SECONDS * 0.85), 0, 1.2));
+        }
+        ds.visible = dsVisible;
+        this.deathStar.group.rotation.y = 0;
+
+        // The message the grid spells, flying in over the Death Star's face.
+        const showText = stage === "approach";
+        this.text.group.visible = showText;
+        if (showText) {
+            const u = clamp(frac / APPROACH_SECONDS, 0, 1);
+            this.text.group.position.set(0, lerp(9, 17, u), lerp(-300, -30, u * u * 0.6 + u * 0.4));
+            this.text.group.rotation.x = 0.35;
+            this.text.setOpacity(clamp(Math.min(u * 6, (1 - u) * 5), 0, 1));
+        }
+
+        this.planet.update(this.t);
+        this.sky.update(this.t, this.camera.position);
+
+        // Surface: slides in on the approach, runs under the surface stage, stops at the trench's entrance.
+        const surfaceOn = stage === "approach" || stage === "surface" || stage === "trench" || stage === "miss" || stage === "boom";
+        this.surface.group.visible = surfaceOn;
+        if (surfaceOn) {
+            let edge = 500,
+                entry = -500;
+            if (stage === "approach") edge = lerp(-200, 30, clamp(frac / APPROACH_SECONDS, 0, 1));
+            else if (stage !== "surface") entry = game.entryZ;
+            this.surface.update(game.scroll, edge, entry, pulse);
+        }
+        const trenchOn = stage === "trench" || stage === "miss" || stage === "boom";
+        this.trench.group.visible = trenchOn;
+        if (trenchOn) this.trench.update(game.scroll, game.entryZ, pulse);
+
+        // Dust streaks: the speed field. Stars drift slowly in space; everything rushes by lower down.
+        const flying = game.stage === "space" ? 34 : game.speed;
+        this.dust.update(flying, dt);
+        this.hemi.intensity = stage === "trench" ? 1.1 : 1.5;
+    }
+
+    private moveCamera(sx: number, sy: number, dt: number) {
+        const c = this.camera;
+        const tp = new THREE.Vector3();
+        const tl = new THREE.Vector3();
+        if (this.cockpit) {
+            tp.set(sx, sy + 0.55, 1.4);
+            tl.set(sx, sy + 0.3, -40);
+        } else {
+            const d = this.camDist;
+            tp.set(sx * 0.55, 4.3 + (sy - 4) * 0.5 + (d - 9.5) * 0.12, d);
+            tl.set(sx * 0.4, 3.4 + (sy - 4) * 0.45, -32);
+        }
+        const k = this.cockpit ? 1 : blend(dt || 0.016, 10);
+        this.camPos.lerp(tp, k);
+        this.camLook.lerp(tl, k);
+        c.position.copy(this.camPos);
+        if (this.shake > 0) {
+            const m = this.shake * 0.35;
+            c.position.x += (Math.random() - 0.5) * m;
+            c.position.y += (Math.random() - 0.5) * m;
+        }
+        c.lookAt(this.camLook);
+        // A gentle roll into turns.
+        c.rotation.z += -this.roll * 0.12;
+    }
+}

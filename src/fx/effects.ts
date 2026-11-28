@@ -1,0 +1,244 @@
+/**
+ * Effects — voxel explosions, sparks, shockwave rings and the flash light.
+ *
+ * Purpose
+ *   Every burst of light in the game: TIE fighters blowing apart into glowing cubes, fireballs
+ *   popping, laser sparks on a catwalk, the engine trail, the exhaust-port blast. All of it is
+ *   cubes, so the effects match the voxel look of the ships.
+ *
+ * Operations
+ *   - blast(x, y, z, colour, scale): a dramatic explosion: a core burst of hot cubes, a spray of
+ *     tumbling debris in the ship's colour, a shockwave ring, and a flash of light.
+ *   - sparks(x, y, z, colour, n): a small spray (laser hits, spent fireballs, hull sparks).
+ *   - trail(x, y, z, colour): one engine-trail cube; call it every frame or two.
+ *   - ring(x, y, z, colour, size): an expanding ring of cubes facing the camera.
+ *   - update(dt): moves and shrinks everything; clear() removes it all (a new wave, a restart).
+ *
+ * Highlights
+ *   - Fixed pools (one InstancedMesh for debris, one for rings) and one PointLight kept in the scene
+ *     at zero intensity, so lights never change the shader programs and nothing allocates per frame.
+ *   - Cubes shrink to nothing over their life rather than fading, which stays crisp and unlit.
+ *
+ * See also: render/view.ts (calls it from game events); DESIGN.md "15. Effects".
+ */
+import * as THREE from "three";
+import { hdr } from "../render/voxel";
+
+const DEBRIS = 420;
+const RINGS = 10;
+const RING_CUBES = 26;
+
+interface Particle {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    max: number;
+    size: number;
+    rx: number;
+    ry: number;
+    spin: number;
+    drag: number;
+}
+
+interface Ring {
+    x: number;
+    y: number;
+    z: number;
+    life: number;
+    max: number;
+    size: number;
+}
+
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+export class Effects {
+    private debris: THREE.InstancedMesh;
+    private ringMesh: THREE.InstancedMesh;
+    private parts: Particle[] = [];
+    private rings: Ring[] = [];
+    private flash: THREE.PointLight;
+    private flashPower = 0;
+    private d = new THREE.Object3D();
+    private tmp = new THREE.Color();
+    private zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    private cursor = 0;
+
+    constructor(scene: THREE.Scene) {
+        const mat = () => new THREE.MeshBasicMaterial({ toneMapped: false });
+        this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(), DEBRIS);
+        this.ringMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(), RINGS * RING_CUBES);
+        for (const m of [this.debris, this.ringMesh]) {
+            m.frustumCulled = false;
+            m.count = m === this.debris ? DEBRIS : RINGS * RING_CUBES;
+            for (let i = 0; i < m.count; i++) {
+                m.setMatrixAt(i, this.zero);
+                m.setColorAt(i, this.tmp.setRGB(1, 1, 1));
+            }
+            scene.add(m);
+        }
+        for (let i = 0; i < DEBRIS; i++)
+            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0 });
+        this.flash = new THREE.PointLight(0xffb070, 0, 60, 1.6);
+        scene.add(this.flash);
+    }
+
+    private emit(x: number, y: number, z: number, colour: THREE.Color, o: Partial<Particle>) {
+        // Reuse the oldest slot (a ring buffer): a pool full of live cubes just recycles.
+        const i = this.cursor++ % DEBRIS;
+        const p = this.parts[i];
+        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5 }, o);
+        this.debris.setColorAt(i, colour);
+        if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
+        p.life = p.max;
+    }
+
+    blast(x: number, y: number, z: number, colour: number, scale = 1) {
+        const hot = hdr(0xffd890, 3);
+        const hull = hdr(colour, 2.2);
+        const white = hdr(0xffffff, 3.6);
+        const n = Math.round(14 * scale);
+        for (let i = 0; i < n; i++) {
+            const a = rnd(0, Math.PI * 2),
+                b = rnd(-1, 1),
+                sp = rnd(4, 14) * scale;
+            const k = Math.sqrt(1 - b * b);
+            this.emit(x, y, z, i % 3 === 0 ? white : hot, {
+                vx: Math.cos(a) * k * sp,
+                vy: b * sp,
+                vz: Math.sin(a) * k * sp,
+                max: rnd(0.35, 0.8),
+                size: rnd(0.22, 0.5) * scale,
+            });
+        }
+        for (let i = 0; i < Math.round(18 * scale); i++) {
+            const a = rnd(0, Math.PI * 2),
+                b = rnd(-1, 1),
+                sp = rnd(3, 11) * scale;
+            const k = Math.sqrt(1 - b * b);
+            this.emit(x, y, z, hull, {
+                vx: Math.cos(a) * k * sp,
+                vy: b * sp,
+                vz: Math.sin(a) * k * sp,
+                max: rnd(0.7, 1.5),
+                size: rnd(0.12, 0.3) * scale,
+                drag: 0.8,
+            });
+        }
+        this.ring(x, y, z, 0xffd890, 3.2 * scale);
+        this.flashPower = Math.max(this.flashPower, 18 * scale);
+        this.flash.position.set(x, y, z + 3);
+    }
+
+    sparks(x: number, y: number, z: number, colour: number, n = 6) {
+        const c = hdr(colour, 2.8);
+        for (let i = 0; i < n; i++)
+            this.emit(x, y, z, c, {
+                vx: rnd(-5, 5),
+                vy: rnd(-3, 6),
+                vz: rnd(-1, 9),
+                max: rnd(0.2, 0.45),
+                size: rnd(0.06, 0.14),
+            });
+    }
+
+    trail(x: number, y: number, z: number, colour: number) {
+        this.emit(x, y, z, hdr(colour, 2.4), {
+            vx: rnd(-0.3, 0.3),
+            vy: rnd(-0.3, 0.3),
+            vz: rnd(6, 10),
+            max: 0.28,
+            size: rnd(0.08, 0.16),
+            drag: 0.2,
+        });
+    }
+
+    ring(x: number, y: number, z: number, colour: number, size = 3) {
+        if (this.rings.length >= RINGS) this.rings.shift();
+        this.rings.push({ x, y, z, life: 0.55, max: 0.55, size });
+        this.ringColour = hdr(colour, 2.4);
+        this.paintRings();
+    }
+
+    private ringColour = new THREE.Color(1, 1, 1);
+
+    private paintRings() {
+        // Rings share one colour at a time: the latest ring's (rings are brief, so this reads fine).
+        for (let i = 0; i < RINGS * RING_CUBES; i++) this.ringMesh.setColorAt(i, this.ringColour);
+        if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
+    }
+
+    update(dt: number) {
+        const d = this.d;
+        for (let i = 0; i < DEBRIS; i++) {
+            const p = this.parts[i];
+            if (p.life <= 0) {
+                if (p.size > 0) {
+                    p.size = 0;
+                    this.debris.setMatrixAt(i, this.zero);
+                }
+                continue;
+            }
+            p.life -= dt;
+            const k = Math.exp(-p.drag * dt);
+            p.vx *= k;
+            p.vy = p.vy * k - 3 * dt;
+            p.vz *= k;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.z += p.vz * dt;
+            const f = Math.max(0, p.life / p.max);
+            d.position.set(p.x, p.y, p.z);
+            d.rotation.set(p.rx + p.spin * (1 - f), p.ry + p.spin * 0.7 * (1 - f), 0);
+            d.scale.setScalar(Math.max(0.001, p.size * (0.25 + 0.75 * f)));
+            d.updateMatrix();
+            this.debris.setMatrixAt(i, d.matrix);
+        }
+        this.debris.instanceMatrix.needsUpdate = true;
+
+        for (let r = 0; r < RINGS; r++) {
+            const ring = this.rings[r];
+            if (ring) ring.life -= dt;
+            for (let c = 0; c < RING_CUBES; c++) {
+                const idx = r * RING_CUBES + c;
+                if (!ring || ring.life <= 0) {
+                    this.ringMesh.setMatrixAt(idx, this.zero);
+                    continue;
+                }
+                const f = ring.life / ring.max;
+                const rad = ring.size * (1 - f * f) * 4 + 0.3;
+                const a = (c / RING_CUBES) * Math.PI * 2;
+                d.position.set(ring.x + Math.cos(a) * rad, ring.y + Math.sin(a) * rad, ring.z);
+                d.rotation.set(0, 0, a);
+                d.scale.set(0.35 * f + 0.05, 0.14 * f + 0.03, 0.14 * f + 0.03);
+                d.updateMatrix();
+                this.ringMesh.setMatrixAt(idx, d.matrix);
+            }
+        }
+        this.rings = this.rings.filter((r) => r.life > 0);
+        this.ringMesh.instanceMatrix.needsUpdate = true;
+
+        this.flashPower *= Math.exp(-dt * 7);
+        this.flash.intensity = this.flashPower > 0.05 ? this.flashPower : 0;
+    }
+
+    clear() {
+        for (const p of this.parts) p.life = 0;
+        this.rings = [];
+        this.flashPower = 0;
+        this.flash.intensity = 0;
+    }
+
+    dispose(scene: THREE.Scene) {
+        for (const m of [this.debris, this.ringMesh]) {
+            scene.remove(m);
+            m.geometry.dispose();
+            (m.material as THREE.Material).dispose();
+            m.dispose();
+        }
+        scene.remove(this.flash);
+    }
+}

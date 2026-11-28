@@ -1,0 +1,192 @@
+/**
+ * Input — keyboard, touch stick and buttons, and gamepads merged into one Input { x, y, fire, torpedo }.
+ *
+ * Purpose
+ *   The game never sees devices. This module keeps the held state of every source and hands main.ts
+ *   one merged snapshot per frame. The ship flies on a flat plane, so movement is two analog axes.
+ *
+ * Operations
+ *   - setupInput(): key listeners (KeyboardEvent.code, so layouts don't matter), the #t-stick nipplejs
+ *     joystick (free 2D, analog: push farther to fly faster) and the #touch [data-k] fire and torpedo
+ *     buttons, tracked per finger.
+ *   - readInput(autofire): held keys and buttons OR'd with every connected gamepad (left stick or d-pad
+ *     to fly; A, RT or RB to fire; B, X or LT for the torpedo). With autofire on, the guns never stop.
+ *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
+ *   - clearInput(): releases everything (window blur).
+ *   - HELP: [key, action] rows for this device type, rendered by main.ts.
+ *
+ * Highlights
+ *   - Mapped keys preventDefault, so Space and the arrows never scroll the page or press a focused button.
+ *   - The stick is analog, with a small dead zone: a nudge is a nudge. Keys and pad d-pad are full speed.
+ *
+ * See also: core/physics.ts (Input), main.ts (pause / menu keys), index.html (#touch); DESIGN.md "9. Input".
+ */
+import nipplejs from "nipplejs";
+import type { Input } from "../core/physics";
+
+export const isTouch = matchMedia("(pointer: coarse)").matches;
+
+type Dir = "left" | "right" | "up" | "down";
+type Btn = "fire" | "torpedo";
+
+const held: Record<Dir | Btn, boolean> = { left: false, right: false, up: false, down: false, fire: false, torpedo: false };
+/** Fingers holding each touch button (pointerId). */
+const touches: Record<Btn, Set<number>> = { fire: new Set(), torpedo: new Set() };
+/** The joystick's analog vector (x right, y up), each -1..1. */
+let stickX = 0,
+    stickY = 0;
+const DEAD = 0.14;
+
+export const KEYS: Record<string, Dir | Btn> = {
+    ArrowLeft: "left",
+    KeyA: "left",
+    ArrowRight: "right",
+    KeyD: "right",
+    ArrowUp: "up",
+    KeyW: "up",
+    ArrowDown: "down",
+    KeyS: "down",
+    Space: "fire",
+    KeyX: "torpedo",
+    KeyB: "torpedo",
+    ShiftLeft: "torpedo",
+    ShiftRight: "torpedo",
+};
+
+const KEY_HELP = [
+    ["← → ↑ ↓ · WASD", "Fly"],
+    ["Space", "Fire lasers (hold)"],
+    ["X · B · Shift", "Proton torpedo (in the trench)"],
+    ["Esc · P", "Pause"],
+    ["C", "Chase / cockpit camera"],
+    ["M", "Sound on / off"],
+];
+const TOUCH_HELP = [
+    ["Stick", "Fly (push farther to fly faster)"],
+    ["●", "Fire lasers (hold)"],
+    ["◎", "Proton torpedo (in the trench)"],
+    ["❚❚", "Pause"],
+];
+export const HELP = isTouch ? TOUCH_HELP : KEY_HELP;
+
+export type PadButton = "pause" | "up" | "down" | "left" | "right" | "select" | "back";
+const padPrev = new Map<number, boolean[]>();
+let onPadButton: (b: PadButton) => void = () => {};
+
+export function setPadHandler(fn: typeof onPadButton) {
+    onPadButton = fn;
+}
+
+function syncTouch() {
+    document
+        .querySelectorAll<HTMLElement>("#touch [data-k]")
+        .forEach((b) => b.classList.toggle("on", touches[b.dataset.k as Btn].size > 0));
+}
+
+export function setupInput() {
+    addEventListener("keydown", (e) => {
+        const k = KEYS[e.code];
+        if (!k || (e.target instanceof HTMLButtonElement && !document.body.classList.contains("playing"))) return;
+        held[k] = true;
+        e.preventDefault();
+    });
+    addEventListener("keyup", (e) => {
+        const k = KEYS[e.code];
+        if (k) held[k] = false;
+    });
+    for (const k of ["fire", "torpedo"] as Btn[]) {
+        document.querySelector(`#touch [data-k=${k}]`)!.addEventListener("pointerdown", (e) => {
+            e.preventDefault();
+            touches[k].add((e as PointerEvent).pointerId);
+            syncTouch();
+        });
+    }
+    const end = (e: PointerEvent) => {
+        let any = false;
+        for (const k of ["fire", "torpedo"] as Btn[]) any = touches[k].delete(e.pointerId) || any;
+        if (any) syncTouch();
+    };
+    addEventListener("pointerup", end);
+    addEventListener("pointercancel", end);
+    setupStick(document.querySelector<HTMLElement>("#t-stick")!);
+}
+
+/** The joystick fills #t-stick. It is rebuilt whenever the zone resizes (shown, rotated). */
+function setupStick(zone: HTMLElement) {
+    let pad: ReturnType<typeof nipplejs.create> | undefined;
+    new ResizeObserver(() => {
+        pad?.destroy();
+        pad = undefined;
+        stickX = stickY = 0;
+        if (!zone.clientHeight) return;
+        pad = nipplejs.create({
+            zone,
+            mode: "static",
+            position: { left: "50%", top: "50%" },
+            size: zone.clientHeight,
+            color: { front: "var(--accent)", back: "color-mix(in srgb, var(--ink) 30%, transparent)" },
+        });
+        pad.on("move", (e) => {
+            // Analog: the knob's direction scaled by how far it is pushed (force ~0..1, slightly over at the rim).
+            const m = Math.min(1, e.data.force * 1.15);
+            const { x, y } = e.data.vector;
+            stickX = Math.abs(x * m) < DEAD ? 0 : x * m;
+            stickY = Math.abs(y * m) < DEAD ? 0 : y * m;
+        });
+        pad.on("end", () => (stickX = stickY = 0));
+    }).observe(zone);
+}
+
+export function clearInput() {
+    for (const k of Object.keys(held) as (Dir | Btn)[]) held[k] = false;
+    touches.fire.clear();
+    touches.torpedo.clear();
+    stickX = stickY = 0;
+    syncTouch();
+}
+
+/** Edge-detected gamepad buttons; flight is OR'd into `out` when given. */
+export function pollPads(out?: Input) {
+    for (const pad of navigator.getGamepads?.() ?? []) {
+        if (!pad) continue;
+        const b = pad.buttons.map((x) => x.pressed || x.value > 0.5);
+        const x = pad.axes[0] ?? 0,
+            y = pad.axes[1] ?? 0;
+        // Virtual buttons past the standard 17: the left stick as a d-pad, for menus.
+        b[20] = y < -0.6;
+        b[21] = y > 0.6;
+        b[22] = x < -0.6;
+        b[23] = x > 0.6;
+        const prev = padPrev.get(pad.index) ?? [];
+        const edge = (i: number) => b[i] && !prev[i];
+        if (edge(9)) onPadButton("pause");
+        if (edge(12) || edge(20)) onPadButton("up");
+        if (edge(13) || edge(21)) onPadButton("down");
+        if (edge(14) || edge(22)) onPadButton("left");
+        if (edge(15) || edge(23)) onPadButton("right");
+        if (edge(0)) onPadButton("select");
+        if (edge(1)) onPadButton("back");
+        padPrev.set(pad.index, b);
+        if (!out) continue;
+        // Analog stick (with a dead zone), plus the d-pad at full speed.
+        const ax = Math.abs(x) > 0.15 ? x : 0,
+            ay = Math.abs(y) > 0.15 ? -y : 0;
+        out.x += ax + (b[15] ? 1 : 0) - (b[14] ? 1 : 0);
+        out.y += ay + (b[12] ? 1 : 0) - (b[13] ? 1 : 0);
+        out.fire ||= !!b[0] || !!b[7] || !!b[5];
+        out.torpedo ||= !!b[1] || !!b[2] || !!b[6];
+    }
+}
+
+export function readInput(autofire = false): Input {
+    const out: Input = {
+        x: (held.right ? 1 : 0) - (held.left ? 1 : 0) + stickX,
+        y: (held.up ? 1 : 0) - (held.down ? 1 : 0) + stickY,
+        fire: held.fire || touches.fire.size > 0 || autofire,
+        torpedo: held.torpedo || touches.torpedo.size > 0,
+    };
+    pollPads(out);
+    out.x = Math.max(-1, Math.min(1, out.x));
+    out.y = Math.max(-1, Math.min(1, out.y));
+    return out;
+}

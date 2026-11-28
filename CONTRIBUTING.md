@@ -1,0 +1,194 @@
+# Trench Run: design
+
+A browser game in TypeScript, Vite and three.js: a voxel, pixel-art homage to the 1983 vector arcade
+game *Star Wars*. Fly a dogfight against TIE fighters, skim the Death Star's surface, then fly the
+trench and fire a proton torpedo into the exhaust port. Then do it again, harder.
+
+It is an unofficial fan project: all art is procedural voxels and all sound is synthesised in the
+browser, with no Lucasfilm assets.
+
+## 1. Goals
+
+- **Faithful phases.** The structure of the 1983 game, as described at
+  <https://en.wikipedia.org/wiki/Star_Wars_(1983_video_game)>: see section 2.
+- **A modern twist, with better fidelity.** Where the original drew green-white wireframes, Trench Run
+  builds everything from voxel cubes with HDR neon glow and bloom, a procedural nebula sky, a
+  voxel planet and Death Star, voxel explosions, a chase camera with banking, and a collision
+  warning that glows red on whatever is on your line.
+- **Phone first.** Desktop, tablet and especially phones: an analog touch stick, fire and torpedo
+  buttons, a layout that leaves the thumbs off the action, and a quality governor.
+- **Reuse.** As much of Mayhem Miner (voxel rigs, palette and seeded generation, splash, menu, input,
+  tiers, audio) and voxel-planet (sky shader, Solar System palettes, noise) as fits.
+
+## 2. The phases of the original, and where they live
+
+| 1983 game | Trench Run |
+| --- | --- |
+| **Space (dogfight).** Survive a set time against TIE fighters and Darth Vader. Enemy fire is fireballs; you can shoot them. | Stage `space`: timed (26 to 44 s by wave). TIE fighters, from wave 4 interceptors, from wave 6 bombers, and the Dark Lord (4 hits) with two wingmen mid-fight. Fireballs are shootable. |
+| **Approach.** The Death Star's grid spells "MAY THE FORCE BE WITH YOU" (odd waves) or the developers' names (even waves). | Stage `approach`: the Death Star looms, voxel letters spell the message (odd waves the classic line, even waves a crew line), the surface rises under you. |
+| **Surface.** Omitted in wave 1. Wave 2: artillery bunkers. Wave 3 on: laser towers that rise. Bonus for destroying every turret. | Stage `surface`, as described, and a 10,000-point bonus for destroying every turret. Lasers dive to the ground so ground targets are hittable from any height. |
+| **Trench.** Obstacles from wave 2, more later. Fire a proton torpedo at the exhaust port. A hit destroys the Death Star and awards a bonus shield (max six). A miss loses a shield and the trench is flown again. "Use the Force": hit without having fired. | Stage `trench`: catwalks from wave 2, wall guns from 3, gates from 4, pillars from 6, seeker mines from 8. Torpedo lock brackets. Hit: bonus shield, 25,000 points, and 10,000 more for the Force. Miss: stage `miss`, a shield lost, trench restarts. |
+| **Six shields.** A hit with none left ends the game. | The same. Pips in the HUD; a hit at zero ends the run. |
+| **Repeat, harder.** | `difficulty(n)` climbs in bands of five waves (section 7). |
+
+## 3. Architecture
+
+```
+core/    pure rules, no DOM, no three.js (runs headless under Node)
+  game.ts        the simulation: stages, entities, collisions, shields, scoring, events
+  physics.ts     fixed tick, ship movement, flight bounds
+  difficulty.ts  per-wave knobs in bands
+  palette.ts     sectors, colours (pure: HSL to hex done here)
+  names.ts       wave names, approach messages
+  bot.ts         autopilot: the title-screen attract mode and the tests' pilot
+  save.ts        localStorage progress and options
+  random.ts, noise3.ts   seeded RNG, Perlin fBm
+world/waves.ts   procedural generation and the trench validator
+render/          three.js (reads the Game, never writes it)
+  view.ts        scene orchestration, cameras, pooling, effects hookup
+  voxel.ts       the voxel mesher and rig helpers; models.ts the roster
+  backdrop.ts    sky shader, planet, Death Star, voxel text, dust
+  terrain.ts     surface and trench; preview.ts How-to turntables; tier.ts quality
+fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
+player/input.ts  keyboard, touch stick and buttons, gamepads
+ui/              hud.ts, menu.ts
+main.ts          composition root
+```
+
+One-way data flow: `main.ts` feeds `Input` into `Game.update`, the Game emits events, and `View`,
+HUD, effects and audio read its state. The simulation is fixed-step (40 Hz); the view interpolates
+by `game.alpha`, so play is identical on any refresh rate.
+
+## 4. Reuse map
+
+| From | What was reused or adapted |
+| --- | --- |
+| Mayhem Miner | `voxelFaces` and `part()` (voxel mesher and joint rigs), the Pip rig, seeded generation (`n * 7919 + 1337`, generate-and-test with a solver), difficulty bands, `generatedTheme` hue stepping, splash, menu, sheets, carousels, pause, intro card, HUD style, tiers and the Governor, HDR composer and bloom, effects approach, chiptune synth, input split (keys, nipplejs, pads), preview turntables, smoke test, workflow. |
+| voxel-planet | The Milky Way and nebula fBm GLSL (now pixelated and posterised), Solar System palettes (the twelve sectors), `Noise3`, voxel planet shells, the idea of one sky per world. |
+| thrust-force | Project layout, tier detection, menu and splash patterns, the `check` script style. |
+| KR48VR/deathstar-trench-run | Obstacles that glow red on a collision course, a ticking proximity warning, and the "use the Force" finale. |
+| PhiloLabs/fable51-worlds | The ambition: procedural spacecraft, station geometry, stars, lasers and explosions, all generated. |
+
+## 5. Flight
+
+The ship flies on a flat plane: x across, y up, z = 0. The world rushes toward it along +z; things spawn at
+negative z (about -150 for enemies, farther for ground and trench things). The input is two analog axes;
+velocity eases toward `input * VMAX` (10 across, 8 up), so a nudge is a nudge and a push is quick.
+The flight box is `x in +-9, y in 0.8..7.2` in the open, narrowing to `+-4.4` once the trench walls
+close round (`Game.boundX`, eased, starting 70 units before the entrance). The camera sits behind
+(chase) or at the canopy (cockpit) and widens its field of view on tall screens so the whole box fits.
+
+## 6. Coordinates and time
+
+World units: the ship is about 2.7 wide; the trench inner walls are at +-6. One voxel is 1/8 unit.
+`TICK = 1/40 s`. Every entity stores its previous position for render interpolation.
+
+## 7. Procedural waves
+
+`waveFor(n)` (`world/waves.ts`) is seeded, so a wave is the same everywhere. It builds a dogfight
+schedule (spawn groups with patterns), the surface's turrets, and the trench.
+
+**The validator** is this project's counterpart to Mayhem Miner's solver. A trench is only accepted if a
+route exists. It walks the blockers in order, keeping the places the ship could be as rectangles. Each
+step it grows them by how far the ship can fly in the time available (using 72% of top speed across and
+70% up, so it is conservative), then intersects with the blocker's free space (below or above a catwalk,
+the window of a gate, either side of a pillar). An empty set means no route. After the last blocker the
+ship must be able to line up with the port. Generation retries with new seeds, then falls back to a clear
+trench. `scripts/check.ts` validates waves 1 to 120.
+
+**Difficulty** (`core/difficulty.ts`) climbs in bands of five waves to wave 50, with a creep inside each
+band: TIE fire rate, fireball speed and homing (from wave 6), dogfight length and group size, turret
+counts, trench length, speed and obstacle counts. Bands are named Recruit, Cadet, Wingman, Veteran, Ace,
+Elite, Commander, Legend, Master, Mayhem. New enemies and obstacles arrive one at a time (`FIRST_*`).
+
+## 8. Game rules
+
+See `core/game.ts` for the full header. Highlights: six shields, 1.5 s of grace after a hit; lasers
+are spent on hit and stopped by bars, gates and pillars; fireballs are shootable (33 points); the
+torpedo magnetises toward the port if you fired lined up, and hits within `PORT_TOL`; a missed
+torpedo or flying past the port costs a shield and restarts the trench; a hit at zero shields
+starts a 2.4 s death pause, then game over. Scoring: TIE 1000, interceptor 1500, bomber 2000, Dark Lord
+5000, bunker 250, tower 500, wall gun 200, mine 150, port 25,000, Force 10,000, all turrets 10,000,
+wave clear 2500.
+
+## 9. Input
+
+Keyboard (arrows or WASD to fly, Space to fire, X, B or Shift for the torpedo, Esc or P to pause, C
+camera, M sound), gamepad (left stick or d-pad; A, RT or RB fire; B, X or LT torpedo; Start pause),
+touch (an analog nipplejs stick, a fire button, a torpedo button that lights on lock). Auto-fire is an
+option (default on for touch) and pauses in the trench so the Force bonus stays possible.
+On touch screens the view shrinks to leave a strip below (portrait) or gutters beside (landscape) for the
+controls, so thumbs never cover the action.
+
+## 10. Rendering
+
+An HDR half-float target through `RenderPass`, `UnrealBloomPass`, `OutputPass` (ACES tone mapping).
+Glow voxels use `MeshBasicMaterial` with HDR vertex colours and `toneMapped: false`, so they bloom.
+Fog (dark, sector-tinted) hides spawn and loop points. Entities: models are pooled by kind
+(`Map<kind, Character[]>`), per-obstacle models (gate, catwalk, pillar, port) are built on sight and
+disposed; fireballs and lasers are single instanced meshes. The camera banks into turns and shakes on
+hits and blasts. The Governor steps quality down at runtime (resolution, bloom, dust).
+
+## 11. Palette and sectors
+
+Twelve hand-picked sectors from voxel-planet's Solar System (Jupiter first, then Saturn, Mars, Neptune,
+Uranus, Venus, Mercury, Titan, Europa, Io, Luna, Earth) then generated ones with golden-ratio hues. A
+sector sets the nebula, star tint, glow colour (grid lines, trench strips, gate frames), hull tints,
+planet bands and rings, and the light colours. `COLORS` holds the fixed ship colours: Rebel white,
+red and orange; Imperial cold grey with red or cyan lenses.
+
+## 12. Voxel models
+
+`render/models.ts` is the roster, built from `render/voxel.ts` boxes. Ships are authored facing -z
+and the Imperials are turned round in the view. Rigs: the X-wing's four S-foils open and close, its engine
+flames flicker, the pilot's head turns into the bank and the astromech's dome swings; towers rise and
+their heads yaw to track you; wall guns swivel; mines tumble. Roster: Pip (pilot), Blip (astromech),
+X-wing, Y-wing, TIE fighter, interceptor, bomber, the Dark Lord, seeker mine, bunker, laser tower, wall gun,
+fireball, and the catwalk, gate, pillar and exhaust port.
+
+## 13. Backdrop
+
+`SpaceSky`: a camera-following sphere with the fBm nebula and Milky Way shader, sampled on a coarse
+direction grid and posterised, so every patch and star is a chunky pixel. `VoxelPlanet` and `DeathStar` are
+instanced cube shells (unlit, sun term baked in); the Death Star has a carved superlaser dish, a sunk
+equatorial trench, panel lines and glow lines, and explodes cube by cube. `VoxelText` spells the approach
+message in 5x7 glowing letters. `DustField` streaks rush at the camera, longer the faster you go.
+
+## 14. Terrain
+
+Both the surface and the trench are periodic instanced panel fields scrolled by `scroll mod period`, so
+cost never grows with distance. Material clipping planes are in world space: the surface has a leading edge
+that slides in during the approach and the trench entrance beyond which it gives way; the trench walls
+exist only beyond the entrance, so you dive into the trench seamlessly.
+
+## 15. Effects
+
+`fx/effects.ts`: one instanced cube pool for debris and sparks, one for shockwave rings, and a single
+point light kept at zero intensity until a blast, so lights never change the shader programs.
+
+## 16. Audio
+
+A tiny WebAudio synth: chiptune effects (a saw laser chirp, noise blasts, a big port explosion), an
+engine hum that follows speed, and four original loops (menu, space, surface, trench) with tempo rising as
+shields run low. Nothing is a copy of any film theme.
+
+## 17. UI, menus and progress
+
+Splash with a loading gauge that fills with real boot steps, becoming the main menu over a live attract
+mode flown by the autopilot (dogfight, surface, trench in turn). Continue, New game, Wave select,
+How to play (mission, controls, obstacle and craft carousels with animated previews), Options (auto-fire,
+camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options) lives in
+`localStorage` under `tr-save`.
+
+## 18. Quality tiers
+
+`high`, `mobile-high`, `mid`, `low`, chosen from the GPU string, with a `?tier=` override and a runtime
+Governor that steps resolution, bloom and dust down if frames stay slow.
+
+## 19. Checks and tooling
+
+- `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield and
+  miss rules). No browser needed.
+- `npm run typecheck`, `npm run build`.
+- `python scripts/smoke.py`: browser smoke test on desktop and two phone layouts (Playwright), with a
+  screenshot of every stage.

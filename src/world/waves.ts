@@ -1,0 +1,293 @@
+/**
+ * Waves — procedural wave generation, and the trench validator that proves every trench flyable.
+ *
+ * Purpose
+ *   waveFor(n) returns everything the game needs for wave n: the dogfight's spawn schedule, the
+ *   surface run's turrets, and the trench's obstacles and exhaust port. Generation is seeded, so a
+ *   wave is the same on every visit and machine (the technique of Mayhem Miner's cavern generator).
+ *
+ * Operations
+ *   - waveFor(n): memoised. Seeded generate-and-test: build a trench, run validateTrench(), retry
+ *     with a new seed until it passes (falling back to an obstacle-free trench, always valid).
+ *   - validateTrench(items, port, speed, length): the solver's counterpart. It walks the blockers
+ *     in order, keeping the set of places the ship could be as rectangles, expanding them by how far
+ *     the ship can fly before the next blocker and intersecting with that blocker's free space.
+ *     If the set empties, no route exists. After the last blocker the ship must be able to line up
+ *     with the exhaust port. Deliberately conservative: it uses a fraction of the ship's top speed.
+ *   - freeRects(item): the free space (as rectangles, ship-centre coordinates with margin) around a
+ *     blocking obstacle, or null for a non-blocker (wall guns, mines).
+ *
+ * Highlights
+ *   - The 1983 progression: no surface run in wave 1, bunkers in wave 2, laser towers from wave 3,
+ *     trench obstacles growing in number and kind (see core/difficulty.ts FIRST_*).
+ *   - Pure: no DOM, no three.js. scripts/check.ts validates waves 1..120.
+ *
+ * See also: core/difficulty.ts, core/game.ts, core/physics.ts; DESIGN.md "7. Procedural waves".
+ */
+import {
+    difficulty,
+    FIRST_BOMBERS,
+    FIRST_GATES,
+    FIRST_INTERCEPTORS,
+    FIRST_PILLARS,
+    FIRST_SURFACE,
+    type Difficulty,
+} from "../core/difficulty";
+import { approachMessage, waveName } from "../core/names";
+import { BOUNDS, SHIP_R } from "../core/physics";
+import { rng } from "../core/random";
+
+export type EnemyKind = "tie" | "interceptor" | "bomber" | "vader";
+export type Pattern = "line" | "vee" | "swarm" | "stack";
+
+export interface SpawnGroup {
+    /** Seconds into the dogfight. */
+    t: number;
+    kind: EnemyKind;
+    count: number;
+    /** Formation centre on the ship's plane. */
+    x: number;
+    y: number;
+    pattern: Pattern;
+}
+
+export interface SurfaceItem {
+    /** Distance from the start of the surface run. */
+    z: number;
+    kind: "bunker" | "tower";
+    x: number;
+}
+
+export type TrenchKind = "catwalk" | "gate" | "pillar" | "wallgun" | "mine";
+export interface TrenchItem {
+    /** Distance from the start of the trench. */
+    z: number;
+    kind: TrenchKind;
+    /** catwalk: x unused; gate: window centre; pillar: centre; wallgun: ±wall; mine: position. */
+    x: number;
+    /** catwalk: bottom of the bar; gate: window centre; wallgun / mine: height. */
+    y: number;
+    /** catwalk: unused; gate: window size; pillar: width. */
+    w: number;
+    h: number;
+}
+
+export interface Wave {
+    n: number;
+    name: string;
+    d: Difficulty;
+    groups: SpawnGroup[];
+    surface: SurfaceItem[] | null;
+    trench: { items: TrenchItem[]; port: { x: number; y: number }; length: number };
+    message: string[];
+}
+
+/** Trench inner wall: the walls sit at ±TRENCH_HALF, the ship is held inside ±BOUNDS.trench.x. */
+export const TRENCH_HALF = 6;
+/** The catwalk bar's thickness. */
+export const BAR_H = 0.9;
+/** How close (each axis) a torpedo must be to the port's centre to count as a hit. */
+export const PORT_TOL = 0.95;
+/** The torpedo lock zone: the port must be at least this far ahead when the ship has lined up. */
+export const LOCK_ALIGN = 1.35;
+/** Margin the validator keeps around the ship's collision radius. */
+const RM = SHIP_R + 0.25;
+/** Conservative speeds the validator assumes (fractions of the ship's top speed). */
+const AX = 7.2,
+    AY = 5.6;
+/** Distance before the port at which the validator needs the ship lined up. */
+const PORT_LEAD = 48;
+
+interface Rect {
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+}
+
+const BX = BOUNDS.trench.x,
+    Y0 = BOUNDS.trench.y0,
+    Y1 = BOUNDS.trench.y1;
+
+export function freeRects(it: TrenchItem): Rect[] | null {
+    if (it.kind === "catwalk") {
+        const rs: Rect[] = [];
+        if (it.y - RM > Y0 + 0.2) rs.push({ x0: -BX, x1: BX, y0: Y0, y1: it.y - RM });
+        if (it.y + BAR_H + RM < Y1 - 0.2) rs.push({ x0: -BX, x1: BX, y0: it.y + BAR_H + RM, y1: Y1 });
+        return rs;
+    }
+    if (it.kind === "gate") {
+        const r: Rect = {
+            x0: Math.max(-BX, it.x - it.w / 2 + RM),
+            x1: Math.min(BX, it.x + it.w / 2 - RM),
+            y0: Math.max(Y0, it.y - it.h / 2 + RM),
+            y1: Math.min(Y1, it.y + it.h / 2 - RM),
+        };
+        return r.x1 > r.x0 && r.y1 > r.y0 ? [r] : [];
+    }
+    if (it.kind === "pillar") {
+        const rs: Rect[] = [];
+        if (it.x - it.w / 2 - RM > -BX + 0.2) rs.push({ x0: -BX, x1: it.x - it.w / 2 - RM, y0: Y0, y1: Y1 });
+        if (it.x + it.w / 2 + RM < BX - 0.2) rs.push({ x0: it.x + it.w / 2 + RM, x1: BX, y0: Y0, y1: Y1 });
+        return rs;
+    }
+    return null;
+}
+
+const meet = (a: Rect, b: Rect): Rect | null => {
+    const r = { x0: Math.max(a.x0, b.x0), x1: Math.min(a.x1, b.x1), y0: Math.max(a.y0, b.y0), y1: Math.min(a.y1, b.y1) };
+    return r.x1 >= r.x0 && r.y1 >= r.y0 ? r : null;
+};
+
+/** Can the ship fly through every blocker, then line up with the port? */
+export function validateTrench(
+    items: TrenchItem[],
+    port: { x: number; y: number },
+    speed: number,
+    length: number
+): boolean {
+    let reach: Rect[] = [{ x0: 0, x1: 0, y0: 4, y1: 4 }];
+    let z = 0;
+    const blockers = items.filter((i) => freeRects(i)).sort((a, b) => a.z - b.z);
+    for (const b of blockers) {
+        const dt = (b.z - z) / speed;
+        if (dt <= 0) return false;
+        const grown = reach.map((r) => ({ x0: r.x0 - AX * dt, x1: r.x1 + AX * dt, y0: r.y0 - AY * dt, y1: r.y1 + AY * dt }));
+        const next: Rect[] = [];
+        for (const g of grown) for (const f of freeRects(b)!) {
+            const m = meet(g, f);
+            if (m) next.push(m);
+        }
+        if (!next.length) return false;
+        // Keep the largest few: dropping rectangles only shrinks the reachable set (conservative).
+        next.sort((p, q) => (q.x1 - q.x0) * (q.y1 - q.y0 + 1) - (p.x1 - p.x0) * (p.y1 - p.y0 + 1));
+        reach = next.slice(0, 12);
+        z = b.z;
+    }
+    const dt = (length - PORT_LEAD - z) / speed;
+    if (dt <= 0) return false;
+    const target: Rect = {
+        x0: port.x - LOCK_ALIGN + 0.3,
+        x1: port.x + LOCK_ALIGN - 0.3,
+        y0: port.y - LOCK_ALIGN + 0.3,
+        y1: port.y + LOCK_ALIGN - 0.3,
+    };
+    return reach.some((r) =>
+        meet({ x0: r.x0 - AX * dt, x1: r.x1 + AX * dt, y0: r.y0 - AY * dt, y1: r.y1 + AY * dt }, target)
+    );
+}
+
+type R = () => number;
+const between = (r: R, a: number, b: number) => a + r() * (b - a);
+
+function buildSpace(n: number, d: Difficulty, r: R): SpawnGroup[] {
+    const w = n + 1;
+    const groups: SpawnGroup[] = [];
+    const span = d.spaceSeconds - 7;
+    const patterns: Pattern[] = ["line", "vee", "swarm", "stack"];
+    for (let i = 0; i < d.groups; i++) {
+        const t = 1.2 + (span * i) / d.groups + r() * 1.2;
+        let kind: EnemyKind = "tie";
+        if (w >= FIRST_INTERCEPTORS && r() < 0.28) kind = "interceptor";
+        else if (w >= FIRST_BOMBERS && r() < 0.18) kind = "bomber";
+        const count = kind === "bomber" ? 1 + (r() < 0.4 ? 1 : 0) : 1 + Math.floor(r() * d.groupSize);
+        groups.push({
+            t,
+            kind,
+            count: Math.min(count, d.groupSize),
+            x: between(r, -5.5, 5.5),
+            y: between(r, 2.2, 6),
+            pattern: patterns[Math.floor(r() * patterns.length)],
+        });
+    }
+    // The Dark Lord arrives mid-fight with a pair of wingmen, and again later in harder waves.
+    const lord = (t: number) => {
+        groups.push({ t, kind: "vader", count: 1, x: between(r, -2.5, 2.5), y: between(r, 3, 5), pattern: "line" });
+        groups.push({ t: t + 0.4, kind: "tie", count: 2, x: 0, y: 4, pattern: "vee" });
+    };
+    lord(d.spaceSeconds * 0.5);
+    if (w >= 6) lord(d.spaceSeconds * 0.82);
+    return groups.sort((a, b) => a.t - b.t);
+}
+
+function buildSurface(n: number, d: Difficulty, r: R): SurfaceItem[] | null {
+    if (n + 1 < FIRST_SURFACE) return null;
+    const items: SurfaceItem[] = [];
+    const L = d.surfaceLength;
+    const total = d.bunkers + d.towers;
+    const kinds: SurfaceItem["kind"][] = [];
+    for (let i = 0; i < d.bunkers; i++) kinds.push("bunker");
+    for (let i = 0; i < d.towers; i++) kinds.push("tower");
+    for (let i = kinds.length - 1; i > 0; i--) {
+        const j = Math.floor(r() * (i + 1));
+        [kinds[i], kinds[j]] = [kinds[j], kinds[i]];
+    }
+    const lo = 150,
+        hi = L - 110;
+    for (let i = 0; i < total; i++) {
+        const z = lo + ((hi - lo) * (i + r() * 0.8)) / total;
+        items.push({ z, kind: kinds[i], x: between(r, -8, 8) });
+    }
+    return items;
+}
+
+function buildTrench(n: number, d: Difficulty, seed: number): Wave["trench"] {
+    const w = n + 1;
+    const L = d.trenchLength;
+    for (let attempt = 0; attempt < 40; attempt++) {
+        const r = rng(seed + attempt * 104729);
+        const items: TrenchItem[] = [];
+        const kinds: TrenchKind[] = ["catwalk"];
+        if (w >= FIRST_GATES) kinds.push("gate", "catwalk");
+        if (w >= FIRST_PILLARS) kinds.push("pillar");
+        const first = 150,
+            last = L - 150;
+        // Stratified placement with jitter that never lets two blockers closer than 58 units.
+        const count = Math.min(d.blockers, Math.floor((last - first) / 58));
+        const gap = (last - first) / Math.max(1, count);
+        for (let i = 0; i < count; i++) {
+            const z = first + gap * (i + 0.5) + (r() - 0.5) * Math.max(0, gap - 58);
+            const kind = kinds[Math.floor(r() * kinds.length)];
+            if (kind === "catwalk") items.push({ z, kind, x: 0, y: between(r, 2.7, 5.3), w: 0, h: BAR_H });
+            else if (kind === "gate") {
+                const gw = between(r, 3.6, 5.2),
+                    gh = between(r, 2.8, 3.8);
+                items.push({ z, kind, x: between(r, -2.4, 2.4), y: between(r, 2.4, 5.4), w: gw, h: gh });
+            } else items.push({ z, kind, x: between(r, -2.8, 2.8), y: 0, w: between(r, 1.7, 2.4), h: 8 });
+        }
+        for (let i = 0; i < d.wallguns; i++) {
+            const z = between(r, first - 40, L - 120);
+            items.push({ z, kind: "wallgun", x: r() < 0.5 ? -TRENCH_HALF : TRENCH_HALF, y: between(r, 1.5, 6), w: 0, h: 0 });
+        }
+        for (let i = 0; i < d.mines; i++) {
+            const z = between(r, first, L - 140);
+            items.push({ z, kind: "mine", x: between(r, -3.4, 3.4), y: between(r, 1.5, 6.4), w: 0, h: 0 });
+        }
+        items.sort((a, b) => a.z - b.z);
+        const port = { x: between(r, -2.2, 2.2), y: between(r, 1.3, 3.8) };
+        if (validateTrench(items, port, d.trenchSpeed, L)) return { items, port, length: L };
+    }
+    // Always valid: a clear trench with just the port.
+    const r = rng(seed);
+    return { items: [], port: { x: between(r, -2, 2), y: between(r, 1.4, 3.4) }, length: L };
+}
+
+const memo = new Map<number, Wave>();
+
+export function waveFor(n: number): Wave {
+    let w = memo.get(n);
+    if (w) return w;
+    const d = difficulty(n);
+    const seed = n * 7919 + 1337;
+    w = {
+        n,
+        name: waveName(n),
+        d,
+        groups: buildSpace(n, d, rng(seed)),
+        surface: buildSurface(n, d, rng(seed + 31)),
+        trench: buildTrench(n, d, seed + 77),
+        message: approachMessage(n),
+    };
+    memo.set(n, w);
+    return w;
+}

@@ -1,0 +1,477 @@
+/**
+ * Main — composition root: boot, menus and run flow, commands, the frame loop, event routing.
+ *
+ * Purpose
+ *   Wires the pure Game to the View, HUD, menus, input and audio. Owns the flow:
+ *   boot -> main menu (over a live attract mode) -> run -> pause / game over -> menu.
+ *
+ * Operations
+ *   - startup(): the boot sequence behind the splash, one STEPS stage at a time: detect the tier (or
+ *     explain a missing WebGL2), build the View, build the attract game, pre-compile the shaders
+ *     (view.warmup), wait for fonts (capped at 1.5 s), then show the main menu. step() fills the
+ *     splash's targeting gauge, names the stage, and yields two frames so it paints even on slow devices.
+ *   - showMenu() / startRun(n): switch between the splash menu and a run. Continue starts at the deepest
+ *     wave reached; Wave select lists every one reached so far.
+ *   - onEvent(e, d): Game events -> sfx, effects, floating scores, HUD messages, progress saves, game over.
+ *   - frame(): rAF loop: update the run (unless paused) or the attract game (flown by the autopilot),
+ *     drive the HUD, the music (per stage, tempo from low shields), the engine hum and the collision
+ *     warning tick, and view.sync().
+ *   - Commands: Esc / P / Start pause, M mute, C camera, R restart wave (paused), arrows / d-pad in menus.
+ *
+ * Usage
+ *   index.html loads this module; nothing imports it.
+ *
+ * Highlights
+ *   - The attract mode cycles the three stages (dogfight, surface, trench), flown by core/bot.ts.
+ *   - A hidden tab or lost focus pauses a run, and releases held keys.
+ *   - window.__game exposes the live Game read-only for browser smoke tests.
+ *
+ * See also: core/game.ts, render/view.ts, ui/menu.ts, ui/hud.ts, player/input.ts, fx/audio.ts;
+ * DESIGN.md "3. Architecture" and "17. UI, menus and progress".
+ */
+import "./styles.css";
+import { autopilot } from "./core/bot";
+import { Game, type GameEvent, type EventData, type Stage } from "./core/game";
+import { applyUiColors } from "./core/palette";
+import { markHelpSeen, record, save, setOption } from "./core/save";
+import {
+    isMuted,
+    setEngine,
+    setMusic,
+    setMusicIntensity,
+    sfx,
+    suspendAudio,
+    toggleMute,
+    unlock,
+    type MusicMode,
+} from "./fx/audio";
+import { clearInput, HELP, isTouch, pollPads, readInput, setPadHandler, setupInput } from "./player/input";
+import { animatePreviews } from "./render/preview";
+import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
+import { View } from "./render/view";
+import { drawHud, flash, floater, message } from "./ui/hud";
+import {
+    closeSheet,
+    hideIntro,
+    howToBody,
+    menuBack,
+    menuNav,
+    menuSelect,
+    renderButtons,
+    renderMainMenu,
+    sheetOpen,
+    showIntro,
+    showSheet,
+    waveSelectBody,
+    wireHowTo,
+} from "./ui/menu";
+
+const ATTRACT_SECONDS = 7;
+/** The attract mode's reel: one wave and stage at a time, so the title screen shows all three attack stages. */
+const REEL: { n: number; stage: Stage }[] = [
+    { n: 0, stage: "space" },
+    { n: 2, stage: "surface" },
+    { n: 1, stage: "trench" },
+];
+/** Menu focus directions (dx, dy) for arrow keys and pad d-pad / stick. */
+const PAD_DIRS: Record<string, [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const ARROWS: Record<string, [number, number]> = {
+    ArrowUp: PAD_DIRS.up,
+    ArrowDown: PAD_DIRS.down,
+    ArrowLeft: PAD_DIRS.left,
+    ArrowRight: PAD_DIRS.right,
+};
+const MUSIC_FOR: Record<Stage, MusicMode> = {
+    space: "space",
+    approach: "space",
+    surface: "surface",
+    trench: "trench",
+    miss: "trench",
+    boom: "menu",
+};
+const STAGE_BANNER: Partial<Record<Stage, string>> = {
+    surface: "Death Star surface",
+    trench: "The trench: fire at the port",
+};
+
+let view: View;
+let settings: TierSettings;
+let governor: Governor;
+/** Frame-rate cap bookkeeping: time owed since the last rendered frame. */
+let owed = 0;
+let lastRender = 0;
+let attract: Game;
+let reel = 0;
+let game: Game | null = null;
+let shownGame: Game | null = null;
+let paused = false;
+let startN = 0;
+let shownN = -1;
+let last = performance.now();
+let warnT = 0;
+
+const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
+const body = document.body;
+
+/** Boot stages, in order. The splash's targeting gauge fills one stage at a time. */
+const STEPS = [
+    "Charging the lasers",
+    "Arming proton torpedoes",
+    "Plotting the Death Star",
+    "Polishing the voxels",
+    "Calibrating targeting",
+];
+
+/** Show boot stage i, then yield two frames so the gauge and tip actually paint (slow devices). */
+async function step(i: number) {
+    $(".ls-gauge span").style.width = `${(i / STEPS.length) * 100}%`;
+    $(".ls-tip").textContent = i < STEPS.length ? `${STEPS[i]}…` : "Ready";
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+}
+
+function bootError(sub: string, tip: string) {
+    $(".ls-sub").textContent = sub;
+    $(".ls-sub").classList.add("error");
+    $(".ls-tip").textContent = tip;
+}
+
+function newAttract() {
+    const r = REEL[reel % REEL.length];
+    reel++;
+    attract = new Game(r.n, { demo: true, stage: r.stage });
+    attract.onEvent = (e, d) => view?.event(e, d, attract);
+}
+
+async function startup() {
+    await step(0);
+    const tier = detectTier();
+    if (tier === "none")
+        return bootError(
+            "This game needs WebGL2, which this browser doesn't provide.",
+            "Try a current Chrome, Edge, Firefox or Safari."
+        );
+    document.documentElement.dataset.tier = tier;
+    await step(1);
+    settings = TIER_SETTINGS[tier];
+    view = new View($("#app"), settings);
+    governor = new Governor(() => view.degrade());
+    view.onContextLost = () => {
+        if (game && !paused && game.phase !== "over") showPause("pause");
+    };
+    await step(2);
+    newAttract();
+    view.sync(attract, 0);
+    await step(3);
+    await view.warmup();
+    await step(4);
+    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+    await step(STEPS.length);
+    requestAnimationFrame(frame);
+    showMenu();
+}
+
+function showMenu() {
+    game = null;
+    paused = false;
+    body.classList.remove("playing");
+    $("#pause").classList.remove("open");
+    $("#hud").hidden = true;
+    hideIntro();
+    setMusic("menu");
+    setEngine(0);
+    $("#boot").classList.add("ready");
+    $(".ls-best").textContent = save.best ? `Best ${String(save.best).padStart(7, "0")}` : "";
+    renderMainMenu([
+        ...(save.reached > 0
+            ? [{ label: "Continue", hint: `Wave ${save.reached + 1}`, action: () => startRun(save.reached) }]
+            : []),
+        { label: "New game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
+        { label: "Wave select", disabled: save.reached === 0, action: waveSelect },
+        { label: "How to play", action: () => howTo() },
+        { label: "Options", action: () => options(showMenu) },
+        { label: isMuted() ? "Sound: off" : "Sound: on", action: () => (toggleMute(), showMenu()) },
+    ]);
+}
+
+function waveSelect() {
+    showSheet({
+        title: "Wave select",
+        body: waveSelectBody(save.reached, (n) => (closeSheet(), startRun(n))),
+        actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
+    });
+}
+
+function howTo(then?: () => void) {
+    let stopPreviews = () => {};
+    const done = () => {
+        stopPreviews();
+        closeSheet();
+        markHelpSeen();
+        then?.();
+    };
+    showSheet({
+        title: "How to play",
+        body: howToBody(bindings()),
+        actions: [{ label: then ? "Start" : "Back", primary: true, action: done }],
+        onBack: done,
+    });
+    wireHowTo($("#sheet .sheet-body"));
+    stopPreviews = animatePreviews($("#sheet .sheet-body"));
+}
+
+function options(then?: () => void) {
+    const draw = () => {
+        const done = () => (closeSheet(), then?.());
+        showSheet({
+            title: "Options",
+            body: `<p class="cr-note">Auto-fire keeps the lasers going (it pauses in the trench, so the Force bonus stays possible). The cockpit view has no ship in sight.</p>`,
+            actions: [
+                {
+                    label: `Auto-fire: ${save.autofire ? "on" : "off"}`,
+                    action: () => (setOption("autofire", !save.autofire), draw()),
+                },
+                {
+                    label: `Camera: ${save.camera === "chase" ? "chase" : "cockpit"}`,
+                    kbd: "C",
+                    action: () => (setOption("camera", save.camera === "chase" ? "cockpit" : "chase"), draw()),
+                },
+                { label: `Sound: ${isMuted() ? "off" : "on"}`, kbd: "M", action: () => (toggleMute(), draw()) },
+                { label: "Back", primary: true, kbd: "Esc", action: done },
+            ],
+            onBack: done,
+        });
+    };
+    draw();
+}
+
+function bindings() {
+    return `<dl class="bindings">${HELP.map(([k, a]) => `<dt>${k}</dt><dd>${a}</dd>`).join("")}</dl>`;
+}
+
+function startRun(n: number) {
+    unlock();
+    startN = n;
+    game = new Game(n);
+    game.onEvent = onEvent;
+    shownN = -1;
+    paused = false;
+    warnT = 0;
+    clearInput();
+    $("#boot").classList.remove("ready");
+    $("#pause").classList.remove("open");
+    $("#hud").hidden = false;
+    body.classList.add("playing");
+    if (isTouch) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
+}
+
+function onEvent(e: GameEvent, d: EventData) {
+    const g = game!;
+    sfx[e]?.();
+    view.event(e, d, g);
+    const at = (v: string, kind = "") => {
+        const p = view.project(d.x, d.y, d.z);
+        if (p.visible) floater(p.x, p.y, v, kind);
+    };
+    if (e === "kill" && d.value) at(`+${d.value}`);
+    else if (e === "pop" && d.value) at(`+${d.value}`, "small");
+    else if (e === "bonus") {
+        message(`All turrets destroyed +${d.value}`);
+        flash("bonus");
+    } else if (e === "hit") {
+        flash("hit");
+        navigator.vibrate?.(90);
+    } else if (e === "port") {
+        message("The Death Star is destroyed");
+        flash("boom");
+        navigator.vibrate?.([60, 40, 120]);
+    } else if (e === "force") {
+        message(`You used the Force +${d.value}`, 2800);
+    } else if (e === "shield") message(g.shields >= 6 ? "Shields full" : "Bonus shield");
+    else if (e === "miss") {
+        message(d.value ? "You flew past the port" : "Torpedo hit the wall");
+        flash("hit");
+    } else if (e === "die") {
+        flash("hit");
+        navigator.vibrate?.(160);
+    } else if (e === "stage") {
+        const m = STAGE_BANNER[d.stage!];
+        if (m) message(m, 1800);
+        else if (d.stage === "approach") message(g.wave.message.join(" "), 4200);
+    }
+    if (e === "over") {
+        record(g.score, g.n);
+        showPause("over");
+    }
+}
+
+function showPause(kind: "pause" | "over") {
+    const g = game!;
+    paused = true;
+    clearInput();
+    setEngine(0);
+    const el = $("#pause");
+    el.dataset.kind = kind;
+    $("#pause-title").textContent = kind === "over" ? "Game over" : "Paused";
+    $("#pause .p-score").textContent =
+        kind === "over"
+            ? `Score ${g.score} · best ${Math.max(save.best, g.score)} · reached wave ${g.n + 1}`
+            : `Wave ${g.n + 1} · ${g.wave.name} · score ${g.score}`;
+    renderButtons($("#pause nav"), [
+        ...(kind === "over"
+            ? [{ label: "Play again", kbd: "Enter", primary: true, action: () => startRun(startN) }]
+            : [
+                  { label: "Resume", kbd: "Esc", primary: true, action: resume },
+                  { label: "Restart wave", kbd: "R", action: restart },
+                  { label: "Options", action: () => options(() => showPause(kind)) },
+              ]),
+        { label: isMuted() ? "Sound: off" : "Sound: on", kbd: "M", action: () => (toggleMute(), showPause(kind)) },
+        { label: "Main menu", kbd: "Q", action: showMenu },
+    ]);
+    $("#pause .bindings").innerHTML = bindings();
+    el.classList.add("open");
+    el.querySelector<HTMLElement>("nav button")?.focus({ preventScroll: true });
+}
+
+function resume() {
+    if (!game || game.phase === "over") return;
+    paused = false;
+    $("#pause").classList.remove("open");
+    unlock();
+}
+
+function restart() {
+    if (!game) return;
+    resume();
+    if (game.phase === "play") {
+        game.load(game.n, "space");
+        shownN = -1;
+    }
+}
+
+function togglePause() {
+    if (!game || game.phase === "over") return;
+    if (paused) resume();
+    else {
+        showPause("pause");
+        suspendAudio();
+    }
+}
+
+function toggleCamera() {
+    setOption("camera", save.camera === "chase" ? "cockpit" : "chase");
+    if (game && !paused) message(`Camera: ${save.camera}`, 900);
+}
+
+function waveFacts(g: Game) {
+    const w = g.wave;
+    const turrets = w.surface ? `${w.d.bunkers} bunkers${w.d.towers ? ` · ${w.d.towers} towers` : ""}` : "no surface run";
+    const obstacles = w.trench.items.filter((i) => i.kind !== "wallgun" && i.kind !== "mine").length;
+    return `${w.d.spaceSeconds}s dogfight · ${turrets} · ${obstacles} trench obstacles`;
+}
+
+function frame(now: number) {
+    requestAnimationFrame(frame);
+    // Cap the render rate (phones and tablets: 60 fps even on 90 / 120 Hz screens; the game ticks at 40 Hz,
+    // so more frames only cost heat and battery). Time owed carries over, so a 90 Hz screen still averages 60.
+    if (settings.maxFps) {
+        owed += now - lastRender;
+        lastRender = now;
+        const min = 1000 / settings.maxFps;
+        if (owed < min - 1) return;
+        owed = Math.min(owed - min, min);
+    }
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    // The governor watches steady play only (menus and pauses idle; wave builds hitch).
+    if (game && !paused && game.phase === "play") governor.frame(now - last);
+    last = now;
+    view.setCockpit(save.camera === "cockpit");
+    let current: Game;
+    if (game) {
+        current = game;
+        if (!paused) game.update(dt, readInput(save.autofire && game.stage !== "trench"));
+        else pollPads();
+        if (game.n !== shownN) {
+            shownN = game.n;
+            governor.reset();
+            showIntro(game.n, game.wave.name, game.sector.planet, waveFacts(game));
+            record(game.score, game.n);
+        }
+        drawHud(game, save.best);
+        const playing = game.phase === "play" && !paused;
+        setMusic(MUSIC_FOR[game.stage]);
+        setMusicIntensity(playing ? (game.shields <= 1 ? 1 : game.shields <= 3 ? 0.4 : 0) : 0);
+        setEngine(playing ? game.speed / 95 : 0);
+        // A ticking warning as an obstacle on your line closes in.
+        if (playing && view.threat > 0.15) {
+            warnT -= dt;
+            if (warnT <= 0) {
+                sfx.warn();
+                warnT = 0.4 - 0.32 * view.threat;
+            }
+        }
+    } else {
+        current = attract;
+        pollPads();
+        attract.update(dt, autopilot(attract));
+        if (attract.time > ATTRACT_SECONDS || attract.phase !== "play") newAttract();
+    }
+    if (current !== shownGame) {
+        shownGame = current;
+        view.reset();
+    }
+    view.sync(current, game && paused ? 0 : dt);
+}
+
+function inMenu() {
+    return !game || paused || sheetOpen();
+}
+
+function wireEvents() {
+    addEventListener("keydown", (e) => {
+        if (e.repeat) return;
+        if (e.code === "Escape" || (e.code === "KeyP" && !sheetOpen())) {
+            if (menuBack()) return;
+            if (game && game.phase !== "over") togglePause();
+            return;
+        }
+        if (e.code === "KeyM") {
+            toggleMute();
+            if (game && paused) showPause($("#pause").dataset.kind as "pause" | "over");
+            else if (!game && !sheetOpen()) showMenu();
+        }
+        if (e.code === "KeyC" && game && !sheetOpen()) toggleCamera();
+        if (game && paused && e.code === "KeyR" && game.phase !== "over") restart();
+        if (game && paused && e.code === "KeyQ") showMenu();
+        if (game && paused && e.code === "Enter" && game.phase === "over" && !sheetOpen()) startRun(startN);
+        const arrow = ARROWS[e.code];
+        if (inMenu() && arrow) {
+            e.preventDefault();
+            menuNav(...arrow);
+        }
+    });
+    setPadHandler((b) => {
+        if (b === "pause") return togglePause();
+        if (!inMenu()) return;
+        if (b in PAD_DIRS) menuNav(...PAD_DIRS[b]);
+        else if (b === "select") menuSelect();
+        else if (b === "back" && !menuBack() && game && paused && game.phase !== "over") resume();
+    });
+    $("#t-pause").addEventListener("pointerdown", (e) => (e.preventDefault(), togglePause()));
+    addEventListener("blur", clearInput);
+    document.addEventListener("visibilitychange", () => {
+        governor?.reset();
+        if (document.hidden && game && !paused && game.phase !== "over") togglePause();
+    });
+    $(".ls-controls").textContent = isTouch
+        ? "Tap a menu item to begin"
+        : HELP.map(([k, a]) => `${k}: ${a}`).join("   ·   ");
+    Object.defineProperty(window, "__game", { get: () => game });
+}
+
+applyUiColors();
+setupInput();
+wireEvents();
+startup().catch((err) => {
+    console.error(err);
+    bootError(`Couldn't start: ${err?.message ?? err}`, "Try ?tier=low in the address bar.");
+});

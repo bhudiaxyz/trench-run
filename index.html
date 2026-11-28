@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" style="background: #04060f">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta
+            name="description"
+            content="A voxel homage to the 1983 vector arcade classic: dogfight TIE fighters, skim the Death Star, then fly the trench and fire the torpedo."
+        />
+        <title>Trench Run</title>
+        <meta name="theme-color" content="#04060f" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="Trench Run" />
+        <meta
+            property="og:description"
+            content="Dogfight, surface run, trench run: a voxel homage to the classic wireframe space shooter."
+        />
+        <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600&display=swap"
+            rel="stylesheet"
+        />
+        <!-- Before styles.css arrives (it loads with the JS): a dark page, a centred splash, no dialogs. -->
+        <style>
+            body {
+                margin: 0;
+                color: #eaf0ff;
+                font-family: system-ui, sans-serif;
+                text-align: center;
+            }
+            #pause,
+            #sheet,
+            #touch,
+            #flash,
+            .ls-menu {
+                display: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="app"></div>
+
+        <div id="hud" hidden>
+            <div class="h-top">
+                <span id="h-wave"></span>
+                <span id="h-stage"></span>
+                <span class="bar"><span id="h-prog"></span></span>
+            </div>
+            <div class="h-bottom">
+                <div class="h-shields-wrap">
+                    <span class="h-label">Shields</span>
+                    <span id="h-shields" aria-label="Shields left"></span>
+                </div>
+                <div><span class="h-label">Score</span><span id="h-score">0000000</span></div>
+                <div class="h-best"><span class="h-label">Best</span><span id="h-best">0000000</span></div>
+            </div>
+            <div class="h-aim">
+                <span id="h-torp" role="status" aria-live="polite"></span>
+                <span id="h-force" hidden>Force</span>
+            </div>
+            <div id="h-msg" role="status" aria-live="polite"></div>
+            <div id="h-float" aria-hidden="true"></div>
+        </div>
+        <div id="flash" aria-hidden="true"></div>
+
+        <div id="touch">
+            <div id="t-stick" aria-label="Joystick: fly your ship"></div>
+            <button data-k="torpedo" aria-label="Proton torpedo">◎</button>
+            <button data-k="fire" aria-label="Fire lasers">●</button>
+            <button id="t-pause" aria-label="Pause">❚❚</button>
+        </div>
+
+        <div id="boot">
+            <div class="ls-bg" aria-hidden="true">
+                <div class="ls-stars"></div>
+                <div class="ls-glints"></div>
+                <div class="ls-grid"></div>
+            </div>
+            <div class="ls-frame">
+                <div class="ls-emblem" aria-hidden="true">
+                    <svg class="ls-station" viewBox="0 0 96 96" width="96" height="96">
+                        <circle class="ls-hull" cx="48" cy="48" r="40" />
+                        <path class="ls-eq" d="M8.5 48h79" />
+                        <path class="ls-lat" d="M14 30h68M14 66h68M28 17c-10 22-10 40 0 62M68 17c10 22 10 40 0 62" />
+                        <circle class="ls-dish" cx="34" cy="31" r="9" />
+                        <circle class="ls-dish-core" cx="34" cy="31" r="3" />
+                    </svg>
+                    <svg class="ls-xwing" viewBox="0 0 64 40" width="56" height="35">
+                        <path d="M32 6v28M32 20 6 4M32 20 58 4M32 20 6 36M32 20 58 36" />
+                        <circle cx="6" cy="4" r="2.2" /><circle cx="58" cy="4" r="2.2" />
+                        <circle cx="6" cy="36" r="2.2" /><circle cx="58" cy="36" r="2.2" />
+                    </svg>
+                    <span class="ls-bolt"></span><span class="ls-bolt"></span><span class="ls-bolt"></span>
+                </div>
+                <h1 class="ls-title">Trench<span>Run</span></h1>
+                <div class="ls-rule"></div>
+                <p class="ls-sub" role="status" aria-live="polite">
+                    Dogfight. Skim the surface. Fly the trench. Stay on target.
+                </p>
+                <div class="ls-air">
+                    <span>Targeting</span>
+                    <span class="ls-gauge"><span></span></span>
+                </div>
+                <p class="ls-tip">Loading&hellip;</p>
+                <p class="ls-best"></p>
+                <nav class="ls-menu" aria-label="Main menu"></nav>
+                <p class="ls-controls"></p>
+            </div>
+        </div>
+
+        <div id="pause" data-kind="pause">
+            <div class="panel" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+                <h2 id="pause-title">Paused</h2>
+                <p class="p-score"></p>
+                <nav></nav>
+                <div class="controls">
+                    <h3>Controls</h3>
+                    <div class="bindings"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="sheet">
+            <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+                <h2 id="sheet-title"></h2>
+                <div class="sheet-body"></div>
+                <nav class="sheet-actions"></nav>
+            </div>
+        </div>
+
+        <div id="intro" aria-live="polite">
+            <p id="intro-num"></p>
+            <h2 id="intro-name"></h2>
+            <p id="intro-facts"></p>
+        </div>
+
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
