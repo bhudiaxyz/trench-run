@@ -63,7 +63,7 @@ having fired a laser in the trench for a bonus.
 
 `?tier=high|mobile-high|mid|low` in the address bar forces a quality tier.
 
-See [DESIGN.md](DESIGN.md) for the architecture, rules, generation and rendering.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the architecture, rules, generation and rendering.
 
 ## Acknowledgements
 
