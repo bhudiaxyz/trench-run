@@ -1,6 +1,6 @@
 # Trench Run
 
-A voxel, pixel-art homage to the 1983 vector arcade game *Star Wars*, in the browser. Dogfight TIE
+A browser clone of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target. A voxel, pixel-art homage to the 1983 vector arcade game *Star Wars*, in the browser. Dogfight TIE
 fighters and the Dark Lord, skim the Death Star's surface under fire, then fly the trench and drop a
 proton torpedo into the exhaust port. Do it again, harder.
 
