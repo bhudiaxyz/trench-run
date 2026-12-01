@@ -1,6 +1,6 @@
 # Trench Run
 
-A browser clone of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target. 
+A browser-based variant of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target. 
 
 A voxel-based homage to the 1983 arcade game: dogfight, skim the surface, torpedo the exhaust port, then do it again, harder.
 
