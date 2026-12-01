@@ -50,6 +50,10 @@ export const sfx = {
     clear: () => [523, 784, 659, 1046].forEach((f, i) => tone(f, 0.4, "triangle", 0.08, f, now() + i * 0.16)),
     die: () => (noise(1.2, 0.3, 4000), tone(660, 1.2, "sawtooth", 0.1, 40)),
     over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.45, "triangle", 0.12, f, now() + i * 0.32)),
+    combo: () => [1318, 1760].forEach((f, i) => tone(f, 0.08, "square", 0.04, f * 1.06, now() + i * 0.06)),
+    near: () => (noise(0.25, 0.08, 2600), tone(700, 0.2, "sine", 0.04, 1400)),
+    // Bolts landing on the hull arrive many times a second: a faint, low tick.
+    impact: () => noise(0.03, 0.012, 900),
     warn: () => tone(2000, 0.03, "square", 0.025),
     uiMove: () => tone(1320, 0.035, "sine", 0.035, 1500),
     uiSelect: () => tone(660, 0.09, "triangle", 0.07, 1320),

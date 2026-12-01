@@ -50,6 +50,7 @@ import { animatePreviews } from "./render/preview";
 import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
 import { View } from "./render/view";
 import { drawHud, flash, floater, message } from "./ui/hud";
+import { MODIFIER_NAME } from "./world/waves";
 import {
     closeSheet,
     hideIntro,
@@ -109,6 +110,9 @@ let startN = 0;
 let shownN = -1;
 let last = performance.now();
 let warnT = 0;
+/** Seconds of hit-stop left: the run freezes for a beat when a shield is lost. */
+let hitStop = 0;
+const HIT_STOP = 0.07;
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
 const body = document.body;
@@ -224,11 +228,19 @@ function options(then?: () => void) {
         const done = () => (closeSheet(), then?.());
         showSheet({
             title: "Options",
-            body: `<p class="cr-note">Auto-fire keeps the lasers going (it pauses in the trench, so the Force bonus stays possible). The cockpit view has no ship in sight.</p>`,
+            body: `<p class="cr-note">Auto-fire keeps the lasers going (it pauses in the trench, so the Force bonus stays possible). Aim assist bends your lasers toward targets close to your line, a little less each wave. The cockpit view has no ship in sight.</p>`,
             actions: [
                 {
                     label: `Auto-fire: ${save.autofire ? "on" : "off"}`,
                     action: () => (setOption("autofire", !save.autofire), draw()),
+                },
+                {
+                    label: `Aim assist: ${save.assist ? "on" : "off"}`,
+                    action: () => {
+                        setOption("assist", !save.assist);
+                        if (game) game.assist = save.assist ? 1 : 0;
+                        draw();
+                    },
                 },
                 {
                     label: `Camera: ${save.camera === "chase" ? "chase" : "cockpit"}`,
@@ -251,11 +263,12 @@ function bindings() {
 function startRun(n: number) {
     unlock();
     startN = n;
-    game = new Game(n);
+    game = new Game(n, { assist: save.assist ? 1 : 0 });
     game.onEvent = onEvent;
     shownN = -1;
     paused = false;
     warnT = 0;
+    hitStop = 0;
     clearInput();
     $("#boot").classList.remove("ready");
     $("#pause").classList.remove("open");
@@ -272,6 +285,11 @@ function onEvent(e: GameEvent, d: EventData) {
         const p = view.project(d.x, d.y, d.z);
         if (p.visible) floater(p.x, p.y, v, kind);
     };
+    const floaterAtShip = (v: string, kind: string) => {
+        const p = view.project(g.ship.x, g.ship.y + 1.6, 0);
+        if (p.visible) floater(p.x, p.y, v, kind);
+    };
+    if (e === "kill" && d.kind === "node") message("Power node down: trench slowed");
     if (e === "kill" && d.value) at(`+${d.value}`);
     else if (e === "pop" && d.value) at(`+${d.value}`, "small");
     else if (e === "bonus") {
@@ -280,6 +298,12 @@ function onEvent(e: GameEvent, d: EventData) {
     } else if (e === "hit") {
         flash("hit");
         navigator.vibrate?.(90);
+        hitStop = HIT_STOP;
+    } else if (e === "combo") {
+        floaterAtShip(`Combo ×${d.value}`, "combo");
+    } else if (e === "near") {
+        floaterAtShip(`Close call +${d.value}`, "small");
+        navigator.vibrate?.(20);
     } else if (e === "port") {
         message("The Death Star is destroyed");
         flash("boom");
@@ -367,7 +391,8 @@ function waveFacts(g: Game) {
     const w = g.wave;
     const turrets = w.surface ? `${w.d.bunkers} bunkers${w.d.towers ? ` · ${w.d.towers} towers` : ""}` : "no surface run";
     const obstacles = w.trench.items.filter((i) => i.kind !== "wallgun" && i.kind !== "mine").length;
-    return `${w.d.spaceSeconds}s dogfight · ${turrets} · ${obstacles} trench obstacles`;
+    const mod = w.mod ? ` · ${MODIFIER_NAME[w.mod]}` : "";
+    return `${w.d.spaceSeconds}s dogfight · ${turrets} · ${obstacles} trench obstacles${mod}`;
 }
 
 function frame(now: number) {
@@ -389,8 +414,9 @@ function frame(now: number) {
     let current: Game;
     if (game) {
         current = game;
-        if (!paused) game.update(dt, readInput(save.autofire && game.stage !== "trench"));
-        else pollPads();
+        if (paused) pollPads();
+        else if (hitStop > 0) ((hitStop -= dt), pollPads());
+        else game.update(dt, readInput(save.autofire && game.stage !== "trench"));
         if (game.n !== shownN) {
             shownN = game.n;
             governor.reset();
@@ -420,7 +446,7 @@ function frame(now: number) {
         shownGame = current;
         view.reset();
     }
-    view.sync(current, game && paused ? 0 : dt);
+    view.sync(current, game && (paused || hitStop > 0) ? 0 : dt);
 }
 
 function inMenu() {

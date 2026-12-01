@@ -3,8 +3,9 @@
  *
  * Purpose
  *   waveFor(n) returns everything the game needs for wave n: the dogfight's spawn schedule, the
- *   surface run's turrets, and the trench's obstacles and exhaust port. Generation is seeded, so a
- *   wave is the same on every visit and machine (the technique of Mayhem Miner's cavern generator).
+ *   surface run's turrets and power node, the trench's obstacles and exhaust port, and the wave's
+ *   modifier (from FIRST_MODIFIERS, seeded: ion storm, ace squadron or barrage, or none).
+ *   Generation is seeded, so a wave is the same on every visit and machine (the technique of Mayhem Miner's cavern generator).
  *
  * Operations
  *   - waveFor(n): memoised. Seeded generate-and-test: build a trench, run validateTrench(), retry
@@ -29,6 +30,8 @@ import {
     FIRST_BOMBERS,
     FIRST_GATES,
     FIRST_INTERCEPTORS,
+    FIRST_MODIFIERS,
+    FIRST_NODES,
     FIRST_PILLARS,
     FIRST_SURFACE,
     type Difficulty,
@@ -54,9 +57,16 @@ export interface SpawnGroup {
 export interface SurfaceItem {
     /** Distance from the start of the surface run. */
     z: number;
-    kind: "bunker" | "tower";
+    /** node: a power node (not a turret); destroying it slows this wave's trench. */
+    kind: "bunker" | "tower" | "node";
     x: number;
 }
+
+/** A wave's twist, from FIRST_MODIFIERS: ion storm (short sight), ace squadron (fewer, tougher
+ *  fighters), barrage (more fire). */
+export type Modifier = "ion" | "aces" | "barrage";
+export const MODIFIER_NAME: Record<Modifier, string> = { ion: "Ion storm", aces: "Ace squadron", barrage: "Barrage" };
+const MODIFIERS: Modifier[] = ["ion", "aces", "barrage"];
 
 export type TrenchKind = "catwalk" | "gate" | "pillar" | "wallgun" | "mine";
 export interface TrenchItem {
@@ -80,6 +90,7 @@ export interface Wave {
     surface: SurfaceItem[] | null;
     trench: { items: TrenchItem[]; port: { x: number; y: number }; length: number };
     message: string[];
+    mod: Modifier | null;
 }
 
 /** Trench inner wall: the walls sit at ±TRENCH_HALF, the ship is held inside ±BOUNDS.trench.x. */
@@ -180,7 +191,7 @@ export function validateTrench(
 type R = () => number;
 const between = (r: R, a: number, b: number) => a + r() * (b - a);
 
-function buildSpace(n: number, d: Difficulty, r: R): SpawnGroup[] {
+function buildSpace(n: number, d: Difficulty, r: R, mod: Modifier | null): SpawnGroup[] {
     const w = n + 1;
     const groups: SpawnGroup[] = [];
     const span = d.spaceSeconds - 7;
@@ -194,7 +205,8 @@ function buildSpace(n: number, d: Difficulty, r: R): SpawnGroup[] {
         groups.push({
             t,
             kind,
-            count: Math.min(count, d.groupSize),
+            // Aces fly in smaller groups (and take a hit more each, core/game.ts).
+            count: Math.max(1, Math.round(Math.min(count, d.groupSize) * (mod === "aces" ? 0.6 : 1))),
             x: between(r, -5.5, 5.5),
             y: between(r, 2.2, 6),
             pattern: patterns[Math.floor(r() * patterns.length)],
@@ -227,6 +239,12 @@ function buildSurface(n: number, d: Difficulty, r: R): SurfaceItem[] | null {
     for (let i = 0; i < total; i++) {
         const z = lo + ((hi - lo) * (i + r() * 0.8)) / total;
         items.push({ z, kind: kinds[i], x: between(r, -8, 8) });
+    }
+    // The power node: mid-run, on the far side from its nearest turret so the two never overlap.
+    if (n + 1 >= FIRST_NODES) {
+        const z = L * 0.5;
+        const near = items.reduce((a, b) => (Math.abs(b.z - z) < Math.abs(a.z - z) ? b : a), items[0]);
+        items.push({ z, kind: "node", x: (near && near.x > 0 ? -1 : 1) * between(r, 3, 6.5) });
     }
     return items;
 }
@@ -277,16 +295,20 @@ const memo = new Map<number, Wave>();
 export function waveFor(n: number): Wave {
     let w = memo.get(n);
     if (w) return w;
-    const d = difficulty(n);
     const seed = n * 7919 + 1337;
+    const mr = rng(seed + 53);
+    const mod = n + 1 >= FIRST_MODIFIERS && mr() < 0.6 ? MODIFIERS[Math.floor(mr() * MODIFIERS.length)] : null;
+    const base = difficulty(n);
+    const d = mod === "barrage" ? { ...base, fireEvery: base.fireEvery * 0.8 } : base;
     w = {
         n,
         name: waveName(n),
         d,
-        groups: buildSpace(n, d, rng(seed)),
+        groups: buildSpace(n, d, rng(seed), mod),
         surface: buildSurface(n, d, rng(seed + 31)),
         trench: buildTrench(n, d, seed + 77),
         message: approachMessage(n),
+        mod,
     };
     memo.set(n, w);
     return w;

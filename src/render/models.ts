@@ -12,7 +12,8 @@
  *   Imperials  tie (hex wing panels, glowing lens), interceptor (swept-forward blades), bomber (twin pods,
  *              wide plates), vader (the Dark Lord's bent-wing advanced fighter).
  *   Hazards    probe (a spiked seeker mine), bunker (a dome with a recoiling gun), tower (a laser tower
- *              that rises and whose twin-barrel head yaws), wallgun (a trench-wall cannon).
+ *              that rises and whose twin-barrel head yaws), node (a power pylon with a riding ring),
+ *              wallgun (a trench-wall cannon).
  *   Trench     catwalk, gate, pillar and port (the exhaust port's bulkhead): built per obstacle, because
  *              their size comes from the wave.
  *
@@ -58,6 +59,7 @@ export type ModelId =
     | "probe"
     | "bunker"
     | "tower"
+    | "node"
     | "wallgun"
     | "fireball";
 
@@ -606,6 +608,52 @@ export function towerModel(): Character {
     };
 }
 
+/** The power node: a reactor pylon with a glowing core between four struts and a ring that rides up and down it. */
+export function nodeModel(): Character {
+    const { impHull, impDark, impLight } = COLORS;
+    const glow = 0x5ad8ff;
+    const root = new THREE.Group();
+    const struts: Box[] = [
+        [-3, 4, -3],
+        [2, 4, -3],
+        [-3, 4, 2],
+        [2, 4, 2],
+    ].map(([x, y, z]) => [x, y, z, 1, 18, 1, impLight] as Box);
+    root.add(
+        part(
+            [
+                [-7, 0, -7, 14, 2, 14, impDark],
+                [-6, 2, -6, 12, 2, 12, impHull],
+                [-2, 4, -2, 4, 18, 4, glow, 2.4],
+                ...struts,
+                [-4, 22, -4, 8, 2, 8, impDark],
+                [-1, 24, -1, 2, 2, 2, COLORS.impLens, 2.2],
+            ],
+            [0, 0, 0],
+            [0, 0, 0]
+        )
+    );
+    const ring = part(
+        [
+            [-5, 0, -5, 10, 1, 1, glow, 1.8],
+            [-5, 0, 4, 10, 1, 1, glow, 1.8],
+            [-5, 0, -4, 1, 1, 8, glow, 1.8],
+            [4, 0, -4, 1, 1, 8, glow, 1.8],
+        ],
+        [0, 0, 0],
+        [0, 12, 0]
+    );
+    root.add(ring);
+    return {
+        group: root,
+        pose(s) {
+            ring.position.y = (8 + 10 * (0.5 + 0.5 * Math.sin(s.t * 2))) * VOX;
+            ring.rotation.y = s.t * 1.5;
+            flashMats(root, s.flash);
+        },
+    };
+}
+
 export function wallgunModel(): Character {
     const { impHull, impDark, impLight } = COLORS;
     const root = new THREE.Group();
@@ -775,6 +823,7 @@ export const MODELS: Record<ModelId, () => Character> = {
     probe: probeModel,
     bunker: bunkerModel,
     tower: towerModel,
+    node: nodeModel,
     wallgun: wallgunModel,
     fireball: () => {
         const g = new THREE.Group();
@@ -817,6 +866,7 @@ export const CAST: CastEntry[] = [
     { id: "probe", name: "Seeker mine", side: "Hazard", blurb: "Floats in the trench and drifts toward your line. Shoot it or slip past. From wave 8.", scale: 2.0, yaw: 0.4 },
     { id: "bunker", name: "Artillery bunker", side: "Hazard", blurb: "Lobs fireballs from the surface. Skim low and shoot it. From wave 2.", scale: 1.0, yaw: 0.5, turn: true, y: -0.55 },
     { id: "tower", name: "Laser tower", side: "Hazard", blurb: "Rises to meet you on the surface. Destroy every turret for a bonus. From wave 3.", scale: 0.36, yaw: 0.5, turn: true, y: -1.1 },
+    { id: "node", name: "Power node", side: "Hazard", blurb: "A reactor pylon on the surface. Four hits bring it down, and the trench runs slower for the rest of the wave. From wave 5.", scale: 0.6, yaw: 0.5, y: -0.95 },
     { id: "wallgun", name: "Wall gun", side: "Hazard", blurb: "A cannon set into the trench wall. Shoot it before it finds you. From wave 3.", scale: 1.2, yaw: -0.6 },
     { id: "fireball", name: "Fireball", side: "Hazard", blurb: "Every enemy shot. Hit it with a laser and it pops for points.", scale: 2.0, yaw: 0 },
 ];

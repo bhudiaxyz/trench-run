@@ -22,6 +22,9 @@
  *
  * Highlights
  *   - Obstacles on a collision course glow red and pulse (an idea from KR48VR/deathstar-trench-run).
+ *   - Feedback voxels: a contact shadow under the ship, glowing scorches where bolts land on the
+ *     surface, wall-gun muzzle flares, trench strips that strobe red as the port nears, and smoke
+ *     and sparks from a ship down to two shields or fewer. Ion storm waves pull the fog in.
  *   - Distance fade: a near-black fog (FADE_NEAR..FADE_FAR), so the far play field is dim and
  *     brightens as it closes in. The sky, planet and Death Star opt out of fog.
  *   - The chase camera looks straight down -z and follows the ship across only by FOLLOW_X, so the
@@ -79,9 +82,10 @@ const SCALE: Partial<Record<EntKind, [number, number, number]>> = {
     mine: [1.2, 1.2, 1.2],
     bunker: [1.6, 1, 1.6],
     tower: [1.6, 1, 1.6],
+    node: [1.3, 1, 1.3],
     wallgun: [1.3, 1.3, 1.3],
 };
-const POOLED: EntKind[] = ["tie", "interceptor", "bomber", "vader", "mine", "bunker", "tower", "wallgun"];
+const POOLED: EntKind[] = ["tie", "interceptor", "bomber", "vader", "mine", "bunker", "tower", "node", "wallgun"];
 /** Entity kinds whose model has another name. */
 const MODEL_OF: Partial<Record<EntKind, ModelId>> = { mine: "probe" };
 const BLAST_COLOR: Partial<Record<EntKind, number>> = {
@@ -91,6 +95,7 @@ const BLAST_COLOR: Partial<Record<EntKind, number>> = {
     vader: 0xff4a4a,
     bunker: COLORS.fireball,
     tower: COLORS.fireball,
+    node: 0x5ad8ff,
     wallgun: COLORS.fireball,
     mine: COLORS.impLens,
     fireball: COLORS.fireball,
@@ -102,9 +107,13 @@ const BLAST_SCALE: Partial<Record<EntKind, number>> = {
     vader: 2,
     bunker: 1.2,
     tower: 1.5,
+    node: 1.8,
     wallgun: 0.9,
     mine: 0.9,
 };
+/** Ion storm waves: the fog closes in. */
+const ION_FAR = 115;
+const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface Live {
     c: Character;
@@ -163,6 +172,11 @@ export class View {
     private camPos = new THREE.Vector3(0, 5, 10);
     private camLook = new THREE.Vector3(0, 3.5, -30);
     private shipVisible = true;
+    /** A dark voxel blob on the ground under the ship, to judge height. */
+    private shadow = new THREE.Group();
+    private shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false });
+    /** The exhaust port's z while it is ahead in the trench, else null (drives the alarm strobe). */
+    private portZ: number | null = null;
 
     /** Camera mode: false = chase, true = cockpit. */
     cockpit = false;
@@ -202,6 +216,19 @@ export class View {
         this.shipRoot.scale.setScalar(SHIP_SCALE);
         this.shipRoot.add(this.ship.group);
         this.scene.add(this.shipRoot);
+        // The shadow: a stepped cross of thin slabs, so its edge reads as voxels.
+        const slab = new THREE.BoxGeometry(1, 0.02, 1);
+        for (const [w, l] of [
+            [2.6, 1.2],
+            [1.6, 2.2],
+            [0.8, 2.8],
+        ]) {
+            const m = new THREE.Mesh(slab, this.shadowMat);
+            m.scale.set(w, 1, l);
+            this.shadow.add(m);
+        }
+        this.shadow.visible = false;
+        this.scene.add(this.shadow);
 
         // Aim reticle and the port's lock marker: square brackets of glowing bars.
         const bar = (w: number, h: number, x: number, y: number, g: THREE.Group, c: number) => {
@@ -316,7 +343,7 @@ export class View {
     /** Compile every shader in the scene, and render once through the composer, before play. */
     async warmup() {
         // compile() skips invisible objects; show the explosion's parts for the pass.
-        const hidden = this.deathStar.hiddenObjects();
+        const hidden = [...this.deathStar.hiddenObjects(), this.shadow];
         for (const o of hidden) o.visible = true;
         await this.renderer.compileAsync(this.scene, this.camera);
         for (const o of hidden) o.visible = false;
@@ -337,7 +364,7 @@ export class View {
 
     // ---- Sector ------------------------------------------------------------------------------------
 
-    private applySector(s: Sector, n: number, message: string[]) {
+    private applySector(s: Sector, n: number, message: string[], ion: boolean) {
         this.sectorN = n;
         this.sky.setSector(s);
         this.planet.setSector(s, 1000 + n);
@@ -348,7 +375,11 @@ export class View {
         this.hemi.color.setHex(s.sky);
         this.hemi.groundColor.setHex(s.ground);
         this.sun.color.setHex(s.sun);
-        (this.scene.fog as THREE.Fog).color.setHex(s.ground).multiplyScalar(0.12);
+        const fog = this.scene.fog as THREE.Fog;
+        fog.color.setHex(s.ground).multiplyScalar(0.12);
+        // An ion storm: the fog closes in and takes on a faint charge of the sector's glow.
+        fog.far = ion ? ION_FAR : FADE_FAR;
+        if (ion) fog.color.lerp(new THREE.Color(s.glow), 0.06);
         this.dust.setColor(s.star);
         // Far scenery: a planet off to one side, the Death Star on the other.
         this.planet.group.position.set(190, 70, -560);
@@ -367,8 +398,15 @@ export class View {
 
     event(e: GameEvent, d: EventData, game: Game) {
         const fx = this.effects;
-        if (e === "fireball") fx.sparks(d.x, d.y, d.z, COLORS.fireball, 3);
-        else if (e === "pop") {
+        if (e === "fireball") {
+            fx.sparks(d.x, d.y, d.z, COLORS.fireball, 3);
+            // A wall gun's muzzle flare: a small hot ring that blooms against the trench wall.
+            if (d.kind === "wallgun") fx.ring(d.x * 0.92, d.y, d.z, COLORS.warn, 0.6);
+        } else if (e === "impact") {
+            const h = this.surface.heightAt(d.x, d.z, game.scroll);
+            fx.sparks(d.x, h, d.z, COLORS.laser, 3);
+            fx.scorch(d.x, h + 0.02, d.z, COLORS.fireball, game.speed);
+        } else if (e === "pop") {
             fx.sparks(d.x, d.y, d.z, COLORS.fireball, 8);
             fx.ring(d.x, d.y, d.z, COLORS.fireball, 0.8);
         } else if (e === "kill") {
@@ -440,7 +478,7 @@ export class View {
         this.t += dt;
         const t = this.t;
         const a = game.alpha;
-        if (this.sectorN !== game.n) this.applySector(game.sector, game.n, game.wave.message);
+        if (this.sectorN !== game.n) this.applySector(game.sector, game.n, game.wave.message, game.wave.mod === "ion");
         const stage = game.stage;
         const s = game.ship;
         const sx = lerp(s.px, s.x, a),
@@ -476,7 +514,14 @@ export class View {
         if (showShip && dt > 0) {
             this.trailFlip ^= 1;
             if (this.trailFlip) for (const ox of [-1.15, 1.15]) for (const oy of [-0.45, 0.45]) this.effects.trail(sx + ox, sy + oy, 1.4, COLORS.engine);
+            // Damage: at two shields or fewer a wing smokes and sparks, more as shields run out.
+            if (game.phase === "play" && !game.god && game.shields <= 2) {
+                const wing = this.trailFlip ? 1.3 : -1.3;
+                if (Math.random() < [0.7, 0.45, 0.25][game.shields]) this.effects.smoke(sx + wing, sy + 0.15, 0.6);
+                if (Math.random() < 0.05 * (3 - game.shields)) this.effects.sparks(sx + wing, sy, 0.4, COLORS.warn, 2);
+            }
         }
+        this.placeShadow(game, sx, sy, showShip);
         this.reticle.visible = game.phase === "play" && (stage === "space" || stage === "surface" || stage === "trench");
         this.reticle.position.set(sx, sy, -22);
         this.reticle.scale.setScalar(2.2 + 0.12 * Math.sin(t * 6));
@@ -492,6 +537,20 @@ export class View {
         this.shake = Math.max(0, this.shake - dt * 2.2);
         this.moveCamera(sx, sy, dt);
         if (!this.lost) this.composer.render();
+    }
+
+    /** The contact shadow sits on the surface panels or the trench floor, smaller and fainter with height. */
+    private placeShadow(game: Game, sx: number, sy: number, showShip: boolean) {
+        const st = game.stage;
+        const inTrench = (st === "trench" || st === "miss" || st === "boom") && game.entryZ > 0;
+        const onSurface = st === "surface" || ((st === "trench" || st === "miss" || st === "boom") && !inTrench);
+        this.shadow.visible = showShip && (inTrench || onSurface);
+        if (!this.shadow.visible) return;
+        const ground = inTrench ? 0.24 : this.surface.heightAt(sx, 0, game.scroll) + 0.03;
+        const k = clamp(1.25 - (sy - ground) * 0.12, 0.45, 1.1);
+        this.shadow.position.set(sx, ground, 0);
+        this.shadow.scale.set(k * SHIP_SCALE, 1, k * SHIP_SCALE);
+        this.shadowMat.opacity = 0.55 * k;
     }
 
     private syncEntities(game: Game, a: number, dt: number, sx: number, sy: number) {
@@ -510,7 +569,8 @@ export class View {
             if (e.kind === "laser") {
                 if (nl >= MAX_SHOTS) continue;
                 d.position.set(x, y, z);
-                d.rotation.set(Math.atan2(-e.vy, e.vz), 0, 0);
+                // Pitch from the dive, yaw from aim assist (the bolt is a box along z, so either end leads).
+                d.rotation.set(Math.atan2(-e.vy, e.vz), Math.atan(e.vx / e.vz), 0);
                 d.scale.setScalar(1);
                 d.updateMatrix();
                 this.lasers.setMatrixAt(nl++, d.matrix);
@@ -592,6 +652,7 @@ export class View {
         this.threat = threat;
 
         // The port's lock marker: brackets that close in and turn green when the shot is lined up.
+        this.portZ = portEnt && !portEnt.dead && game.stage === "trench" ? portEnt.z : null;
         const showMarker = !!portEnt && !portEnt.dead && game.stage === "trench" && portEnt.z > -150;
         this.portMarker.visible = showMarker;
         if (showMarker && portEnt) {
@@ -660,7 +721,13 @@ export class View {
         }
         const trenchOn = stage === "trench" || stage === "miss" || stage === "boom";
         this.trench.group.visible = trenchOn;
-        if (trenchOn) this.trench.update(game.scroll, game.entryZ, pulse);
+        if (trenchOn) {
+            // Alarm: the strips strobe red over the last 160 units to the port (a steady tint with reduced motion).
+            const near = this.portZ === null ? 0 : clamp(1 - -this.portZ / 160, 0, 1);
+            // The on phase saturates early: a partial blend with the bright base strips reads as pink, not red.
+            const alarm = REDUCED_MOTION ? near * 0.6 : Math.sin(this.t * 11) > 0 ? Math.min(1, near * 2) : near * 0.15;
+            this.trench.update(game.scroll, game.entryZ, pulse, alarm);
+        }
 
         // Dust streaks: the speed field. Stars drift slowly in space; everything rushes by lower down.
         const flying = game.stage === "space" ? 34 : game.speed;

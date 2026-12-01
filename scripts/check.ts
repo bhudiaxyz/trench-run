@@ -8,12 +8,22 @@
  *   3. The autopilot flies whole waves through space -> approach -> surface -> trench -> boom with
  *      no NaN, bounded entity counts and the expected scoring and shield rules.
  *   4. Shield rules: six shields, a hit costs one, a hit at zero ends the game; the bonus shield caps at six.
- *   5. The "Force" bonus: no lasers fired in the trench.
+ *   5. The "Force" bonus: no lasers fired in the trench; a missed torpedo restarts the trench.
+ *   6..10. Aim assist, the combo multiplier, near misses, the power node, wave modifiers.
  */
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, progress } from "../src/core/difficulty.ts";
-import { Game, MAX_SHIELDS, type GameEvent, type Stage } from "../src/core/game.ts";
-import { TICK } from "../src/core/physics.ts";
+import {
+    COMBO_STEP,
+    COMBO_WINDOW,
+    Game,
+    MAX_SHIELDS,
+    NODE_SLOW,
+    POINTS,
+    type GameEvent,
+    type Stage,
+} from "../src/core/game.ts";
+import { SHIP_R, TICK } from "../src/core/physics.ts";
 import { freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
 
 let failed = 0;
@@ -142,6 +152,98 @@ section("5. A missed torpedo costs a shield and the trench is flown again");
     for (let i = 0; i < 40 * 4; i++) g.update(TICK, { x: 0, y: 0, fire: false, torpedo: false });
     ok(g.stage === "trench" && g.attempts === 1, `the trench restarts (stage ${g.stage}, attempts ${g.attempts})`);
     ok(g.ents.filter((e) => e.kind === "port").length === 1, "exactly one port after the retry");
+}
+
+// Reach into the Game's private helpers for set-piece tests.
+type Inner = { mk: Function; damage: Function; setStage: Function };
+const inner = (g: Game) => g as unknown as Inner;
+const idle = { x: 0, y: 0, fire: false, torpedo: false };
+
+section("6. Aim assist bends bolts onto a target just off the ship's line");
+{
+    const hits = (assist: number) => {
+        const g = new Game(1, { stage: "surface", assist });
+        g.ents = [];
+        let kills = 0;
+        g.onEvent = (e) => void (e === "kill" && kills++);
+        // Far enough out that the surface dive brings the bolts down to bunker height.
+        inner(g).mk("bunker", g.ship.x + 3.5, 0, -80, { hp: 1, r: 1.6, cool: 99, h: 1.8 });
+        g.update(TICK, { x: 0, y: 0, fire: true, torpedo: false });
+        for (let i = 0; i < 60; i++) g.update(TICK, idle);
+        return kills;
+    };
+    ok(hits(0) === 0, "without assist the offset bunker is missed");
+    ok(hits(1) === 1, "with assist the offset bunker is hit");
+}
+
+section("7. Combo: quick kills raise the multiplier; a hit resets it");
+{
+    const g = new Game(0);
+    g.ents = [];
+    const pts: number[] = [];
+    g.onEvent = (e, d) => void (e === "kill" && pts.push(d.value ?? 0));
+    for (let i = 0; i < 2 * COMBO_STEP; i++) inner(g).damage(inner(g).mk("tie", 0, 4, -60, { hp: 1 }), 1);
+    ok(
+        pts[0] === POINTS.tie && pts[COMBO_STEP] === POINTS.tie * 2,
+        `multiplier rises after ${COMBO_STEP} kills (${pts.join(",")})`
+    );
+    ok(g.combo === 3, `combo x3 after ${2 * COMBO_STEP} kills (got ${g.combo})`);
+    const f = inner(g).mk("fireball", g.ship.x, g.ship.y, -0.4, { r: 0.55, vz: 30 });
+    f.pz = -2;
+    g.update(TICK, idle);
+    ok(g.combo === 1, "a hit resets the combo");
+    for (let i = 0; i < COMBO_STEP; i++) inner(g).damage(inner(g).mk("tie", 0, 4, -60, { hp: 1 }), 1);
+    for (let i = 0; i < 40 * (COMBO_WINDOW + 0.2); i++) g.update(TICK, idle);
+    ok(g.combo === 1, "the combo lapses after COMBO_WINDOW without a kill");
+}
+
+section("8. Near miss: scraping past a catwalk scores and costs nothing");
+{
+    const g = new Game(1, { stage: "trench" });
+    g.ents = g.ents.filter((e) => e.kind === "port");
+    const ev: string[] = [];
+    g.onEvent = (e) => ev.push(e);
+    // Ship at y 4 (top edge 4.68): a bar 0.5 above clears the hit test but not the near-miss margin.
+    inner(g).mk("catwalk", 0, g.ship.y + SHIP_R * 0.85 + 0.5, -6, { w: 0, h: 0.9, r: 0 });
+    for (let i = 0; i < 20; i++) g.update(TICK, idle);
+    ok(ev.filter((e) => e === "near").length === 1, `one near miss (${ev.join(",")})`);
+    ok(g.shields === 6 && g.score === POINTS.near, `no shield lost, ${POINTS.near} points (score ${g.score})`);
+}
+
+section("9. Power node: from wave 5, destroying it slows the trench");
+{
+    for (let n = 0; n < 12; n++) {
+        const nodes = (waveFor(n).surface ?? []).filter((i) => i.kind === "node").length;
+        ok(nodes === (n + 1 >= 5 ? 1 : 0), `wave ${n + 1} power nodes ${nodes}`);
+    }
+    const g = new Game(4, { stage: "surface" });
+    const node = g.ents.find((e) => e.kind === "node")!;
+    ok(!!node && node.hp === 4, "the node takes four hits");
+    inner(g).damage(node, 4);
+    ok(g.nodeDown, "node destroyed");
+    inner(g).setStage("trench");
+    g.update(TICK, idle);
+    ok(Math.abs(g.speed - g.wave.d.trenchSpeed * NODE_SLOW) < 1e-9, `trench slowed (${g.speed.toFixed(2)})`);
+    g.load(5, "trench");
+    g.update(TICK, idle);
+    ok(Math.abs(g.speed - g.wave.d.trenchSpeed) < 1e-9, "the next wave's trench is full speed");
+}
+
+section("10. Wave modifiers from wave 10");
+{
+    const seen = new Set<string>();
+    for (let n = 0; n < 120; n++) {
+        const w = waveFor(n);
+        if (n + 1 < 10) ok(w.mod === null, `wave ${n + 1} has no modifier`);
+        if (w.mod) seen.add(w.mod);
+        if (w.mod === "barrage") ok(w.d.fireEvery < difficulty(n).fireEvery, `wave ${n + 1} barrage fires more`);
+    }
+    ok(seen.size === 3, `all three modifiers appear (${[...seen].join(",")})`);
+    const aces = [...Array(120).keys()].find((n) => waveFor(n).mod === "aces")!;
+    const g = new Game(aces);
+    for (let i = 0; i < 40 * 6 && !g.ents.some((e) => e.kind === "tie"); i++) g.update(TICK, idle);
+    const tie = g.ents.find((e) => e.kind === "tie");
+    ok(!!tie && tie.hp === 2, `ace TIEs take two hits (wave ${aces + 1})`);
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

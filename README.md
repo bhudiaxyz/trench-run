@@ -22,13 +22,17 @@ npm run dev        # http://localhost:5192/trench-run/
 1. **Dogfight.** Survive TIE fighters (and, from wave 4 and 6, interceptors and bombers) and the Dark
    Lord for a set time. Their fireballs can be shot down.
 2. **Surface** (not in wave 1). Skim the Death Star. Wave 2: artillery bunkers. Wave 3 on: laser towers
-   that rise to meet you. Destroy every turret for a bonus.
+   that rise to meet you. Destroy every turret for a bonus. From wave 5 a power node stands on the
+   surface: four hits bring it down, and the trench runs slower for that wave.
 3. **Trench.** Fly it, dodging catwalks, gates, pillars, wall guns and mines. When the brackets turn
    green, fire the torpedo. A hit destroys the Death Star and awards a bonus shield, and after a short
    pause the next wave begins. A miss costs a shield and you fly the trench again.
 
 You have **six shields**; a hit with none left ends the run. **Use the Force:** hit the port without
-having fired a laser in the trench for a bonus.
+having fired a laser in the trench for a bonus. Quick kills build a **combo** of up to ×4 until you
+take a hit, and scraping past a trench obstacle scores a **close call**. From wave 10 some waves bring
+a twist: an ion storm that shortens your sight, an ace squadron of tougher fighters, or a barrage.
+**Aim assist** (on by default on touch screens, in Options) bends your lasers toward nearby targets.
 
 ## Controls
 
@@ -42,15 +46,16 @@ having fired a laser in the trench for a bonus.
 
 - **Voxel rigs.** An X-wing whose S-foils open, with a pilot (Pip, from Mayhem Miner) and an astromech
   (Blip) aboard; a Y-wing; TIE fighters, interceptors, bombers and the Dark Lord; seeker mines, bunkers,
-  rising laser towers and wall guns; fireballs, torpedoes; catwalks, gates, pillars and the exhaust port.
+  rising laser towers, power nodes and wall guns; fireballs, torpedoes; catwalks, gates, pillars and the exhaust port.
 - **Procedural everything.** Waves are seeded and unbounded. Every trench is proven flyable by a
   validator (the counterpart of Mayhem Miner's solver). Twelve sectors from the Solar System, then
   generated ones, recolour the nebula, the voxel planet, the Death Star and the trench lighting.
 - **Modern twist.** HDR neon and bloom; a subdued pixel-art nebula sky; a voxel Death Star whose finale
   mixes flying, cooling hull cubes with spark particles and shockwave rings; greebled, plated voxel
   surfaces and trench walls; things in the distance that brighten as they close in; a banking chase
-  camera (or cockpit view) that keeps the level centred; and obstacles that glow red when you are on a
-  collision course.
+  camera (or cockpit view) that keeps the level centred; obstacles that glow red when you are on a
+  collision course; a voxel shadow under your ship, glowing scorches where lasers hit the hull, trench
+  lights that strobe red as the port nears, and smoke from a ship low on shields.
 - **Space-opera look.** Hollow gold title capitals, wide-tracked menus and a HUD like a targeting readout.
 - **Phone first.** A controls strip or gutters keep thumbs off the action; the field of view widens on
   tall screens; a quality governor keeps frame rates smooth.
@@ -74,4 +79,6 @@ Reuses much of [Mayhem Miner](https://github.com/bhudiaxyz/mayhem-miner) (voxel 
 [Voxel Planet](https://github.com/bhudiaxyz/voxel-planet) (sky shader, Solar System palettes, noise), after the [Thrust Force](https://github.com/bhudiaxyz/thrust-force) project's layout. Reference
 points: Wikipedia's article on the 1983 game, [deathstar-trench-run](https://github.com/KR48VR/deathstar-trench-run) and [fable51-worlds](https://github.com/PhiloLabs/fable51-worlds/tree/main/death-star-trench-run).
 
-MIT licensed.
+## License
+
+Released under the [MIT License](LICENSE). _Star Wars_ is a trademark of its owners; this is an independent, non-commercial homage.  All levels, names, characters, art, sound and music are original and generated in code.

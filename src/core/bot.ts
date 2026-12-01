@@ -15,7 +15,7 @@
  * See also: core/game.ts, main.ts (attract), scripts/check.ts.
  */
 import { BAR_H } from "../world/waves";
-import { blocks, TOWER_H, type Ent, type Game } from "./game";
+import { blocks, NODE_H, TOWER_H, type Ent, type Game } from "./game";
 import type { Input } from "./physics";
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -36,8 +36,9 @@ export function autopilot(g: Game): Input {
         if (best) ((tx = best.x), (ty = best.y));
     } else if (g.stage === "surface") {
         let best: Ent | undefined;
-        for (const e of ahead(-90, -8)) if ((e.kind === "tower" || e.kind === "bunker") && (!best || e.z > best.z)) best = e;
-        if (best) ((tx = best.x), (ty = best.kind === "tower" ? 2.6 : 1.6));
+        for (const e of ahead(-90, -8))
+            if ((e.kind === "tower" || e.kind === "bunker" || e.kind === "node") && (!best || e.z > best.z)) best = e;
+        if (best) ((tx = best.x), (ty = best.kind === "bunker" ? 1.6 : 2.6));
         else ty = 3;
     } else if (g.stage === "trench") {
         const p = g.ents.find((e) => e.kind === "port" && !e.dead);
@@ -73,8 +74,9 @@ export function autopilot(g: Game): Input {
     // Towers and bunkers on the surface: stay clear of the ones directly ahead.
     if (g.stage === "surface")
         for (const e of ahead(-22, 2))
-            if ((e.kind === "tower" || e.kind === "bunker") && Math.abs(e.x - s.x) < 2.6) {
+            if ((e.kind === "tower" || e.kind === "bunker" || e.kind === "node") && Math.abs(e.x - s.x) < 2.6) {
                 if (e.kind === "tower") ty = Math.max(ty, TOWER_H + 1);
+                else if (e.kind === "node") ty = Math.max(ty, NODE_H + 1.2);
                 else ty = Math.max(ty, 2.8);
             }
     if (g.stage === "trench")

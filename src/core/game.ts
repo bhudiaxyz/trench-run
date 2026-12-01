@@ -23,11 +23,21 @@
  *               awards the wave bonus, and the next wave starts when the pause ends.
  *
  * Operations
- *   - new Game(n, { demo?, god?, stage? }): wave n (0-based). demo is the title-screen attract mode
+ *   - new Game(n, { demo?, god?, stage?, assist? }): wave n (0-based). demo is the title-screen attract mode
  *     (no scoring side effects, never dies); god never loses shields (tests); stage starts mid-wave.
  *   - update(dt, input): accumulates real time (capped) into fixed 40 Hz ticks.
  *   - onEvent(e, data): one-way information the view needs: shots, kills, hits, stage changes.
  *   - Read-only state for the view: ents, ship, stage, stageT, shields, score, entryZ, scroll, alpha.
+ *
+ *   Beyond the 1983 rules:
+ *     combo     Quick kills chain (COMBO_WINDOW); every COMBO_STEP kills raise a score multiplier,
+ *               up to COMBO_MAX. Losing a shield resets it.
+ *     near      Clearing a trench obstacle by less than NEAR_MARGIN scores a near miss.
+ *     node      From wave 5 the surface run has a power node (four hits, not a turret); destroying
+ *               it slows that wave's trench to NODE_SLOW.
+ *     assist    Aim assist (touch default): bolts bend toward the nearest target in ASSIST_CONE,
+ *               weaker as waves progress.
+ *     mods      From wave 10 a seeded modifier may apply (world/waves.ts): aces take one more hit.
  *
  * Highlights
  *   - World units: the ship's plane is z = 0 and the world rushes toward it along +z; things spawn at
@@ -36,6 +46,7 @@
  *
  * See also: core/physics.ts, world/waves.ts, core/bot.ts, render/view.ts; CONTRIBUTING.md "8. Game rules".
  */
+import { progress } from "./difficulty";
 import { sectorFor, type Sector } from "./palette";
 import { BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
 import { rng } from "./random";
@@ -50,6 +61,7 @@ export type EntKind =
     | "torpedo"
     | "bunker"
     | "tower"
+    | "node"
     | "wallgun"
     | "catwalk"
     | "gate"
@@ -74,7 +86,10 @@ export type GameEvent =
     | "bonus"
     | "clear"
     | "die"
-    | "over";
+    | "over"
+    | "combo"
+    | "near"
+    | "impact";
 
 export interface EventData {
     x: number;
@@ -124,6 +139,8 @@ export interface GameOpts {
     demo?: boolean;
     god?: boolean;
     stage?: Stage;
+    /** Aim assist strength, 0..1 (on by default for touch screens). */
+    assist?: number;
 }
 
 export const MAX_SHIELDS = 6;
@@ -138,6 +155,17 @@ export const TRENCH_ENTRY = 125;
 export const TORP_RANGE = 115;
 export const TOWER_H = 6.2;
 export const BUNKER_H = 1.8;
+export const NODE_H = 3.2;
+/** The trench's speed once the wave's power node is destroyed. */
+export const NODE_SLOW = 0.85;
+/** Seconds a kill keeps the chain alive; every COMBO_STEP kills in a chain raise the multiplier, to COMBO_MAX. */
+export const COMBO_WINDOW = 2.5;
+export const COMBO_STEP = 3;
+export const COMBO_MAX = 4;
+/** Clearance (beyond the hit test) within which passing a trench obstacle is a near miss. */
+export const NEAR_MARGIN = 0.9;
+/** Aim assist cone: a target within this slope of the ship's line (|dx| / distance) draws the lasers. */
+export const ASSIST_CONE = 0.09;
 export const POINTS = {
     tie: 1000,
     interceptor: 1500,
@@ -146,6 +174,8 @@ export const POINTS = {
     fireball: 33,
     bunker: 250,
     tower: 500,
+    node: 1500,
+    near: 100,
     wallgun: 200,
     mine: 150,
     port: 25000,
@@ -174,6 +204,9 @@ const SPEC: Record<EnemyKind, { hp: number; r: number; hold: number; fire: numbe
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const isEnemy = (k: EntKind): k is EnemyKind => k === "tie" || k === "interceptor" || k === "bomber" || k === "vader";
 const isObstacle = (k: EntKind) => k === "catwalk" || k === "gate" || k === "pillar";
+const isGround = (k: EntKind) => k === "tower" || k === "bunker" || k === "node";
+/** What aim assist may lock onto. */
+const isTarget = (k: EntKind) => isEnemy(k) || isGround(k) || k === "wallgun" || k === "mine";
 
 /** Does an obstacle block a ship (or shot) of radius r centred at (x, y)? */
 export function blocks(e: Ent, x: number, y: number, r: number): boolean {
@@ -221,6 +254,12 @@ export class Game {
     banner = "";
     /** Smoothed flight half-width (narrows when the trench walls close around the ship). */
     boundX: number = BOUNDS.wide.x;
+    /** Score multiplier from a chain of quick kills (1..COMBO_MAX); a hit resets it. */
+    combo = 1;
+    /** Aim assist strength, 0..1 (main.ts sets it from the options). */
+    assist = 0;
+    /** This wave's power node is down: the trench runs at NODE_SLOW. */
+    nodeDown = false;
     onEvent: (e: GameEvent, d: EventData) => void = () => {};
 
     private acc = 0;
@@ -234,10 +273,13 @@ export class Game {
     private lastLock = false;
     /** The wave-complete pause has begun (boom stage). */
     private cleared = false;
+    private chain = 0;
+    private chainT = 0;
 
     constructor(n = 0, opts: GameOpts = {}) {
         this.demo = !!opts.demo;
         this.god = !!opts.god || this.demo;
+        this.assist = opts.assist ?? 0;
         this.load(n, opts.stage ?? "space");
     }
 
@@ -255,6 +297,9 @@ export class Game {
         this.port = null;
         this.force = true;
         this.lock = false;
+        this.nodeDown = false;
+        this.chain = 0;
+        this.combo = 1;
         this.entryZ = -TRENCH_ENTRY;
         this.setStage(stage, true);
     }
@@ -322,6 +367,10 @@ export class Game {
             const z = -(it.z + 60);
             if (it.kind === "tower") this.mk("tower", it.x, 0, z, { hp: 2, r: 1.3, cool: 1 + this.r() * 2, h: TOWER_H });
             else this.mk("bunker", it.x, 0, z, { hp: 1, r: 1.6, cool: 0.5 + this.r() * 2.2, h: BUNKER_H });
+            if (it.kind === "node") {
+                this.mk("node", it.x, 0, z, { hp: 4, r: 1.4, h: NODE_H });
+                continue;
+            }
             this.turretsTotal++;
             this.turretsLeft++;
         }
@@ -357,7 +406,7 @@ export class Game {
                 ay = clamp(g.y + oy, 1.4, 6.8);
             const side = this.r() < 0.5 ? -1 : 1;
             this.mk(g.kind, clamp(ax + side * 7, -11, 11), clamp(ay + (this.r() - 0.5) * 6, 0.5, 8), SPAWN_Z - oz, {
-                hp: spec.hp,
+                hp: spec.hp + (this.wave.mod === "aces" ? 1 : 0),
                 r: spec.r,
                 ax,
                 ay,
@@ -408,8 +457,12 @@ export class Game {
         const target = inside ? BOUNDS.trench.x : BOUNDS.wide.x;
         this.boundX += clamp(target - this.boundX, -9 * TICK, 9 * TICK);
 
+        if (this.chain > 0 && (this.chainT -= TICK) <= 0) ((this.chain = 0), (this.combo = 1));
+
         // Stage speeds: the world only rushes by on the surface and in the trench; stars drift in space.
+        // A downed power node slows the trench; the validator's route only gets easier with more time.
         const d = this.wave.d;
+        const trenchSpeed = d.trenchSpeed * (this.nodeDown ? NODE_SLOW : 1);
         this.speed =
             this.stage === "space"
                 ? 34
@@ -418,11 +471,11 @@ export class Game {
                   : this.stage === "surface"
                     ? d.surfaceSpeed
                     : this.stage === "trench" || this.stage === "boom"
-                      ? d.trenchSpeed
+                      ? trenchSpeed
                       : this.stage === "miss"
-                        ? d.trenchSpeed * 0.5
+                        ? trenchSpeed * 0.5
                         : 0;
-        if (this.stage === "boom") this.speed = d.trenchSpeed * Math.max(0.25, 1 - this.stageT / BOOM_SECONDS);
+        if (this.stage === "boom") this.speed = trenchSpeed * Math.max(0.25, 1 - this.stageT / BOOM_SECONDS);
         this.scroll += this.speed * TICK;
         this.stageDist += this.speed * TICK;
         if (this.stage === "trench" || this.stage === "miss" || this.stage === "boom") this.entryZ += this.speed * TICK;
@@ -460,11 +513,36 @@ export class Game {
         s.fireCd = FIRE_CD;
         const dive = this.stage === "surface" ? -(s.y - 0.5) / 0.5 : 0;
         const yo = s.gun % 2 === 0 ? 0.38 : -0.38;
-        for (const sx of [-1, 1])
-            this.mk("laser", s.x + sx * 1.05, s.y + yo, -1.6, { vz: -LASER_SPEED, vy: dive, r: 0.35, hp: 1 });
+        const T = this.assistTarget();
+        // Assist bends each bolt part way toward where the target will be when the bolt arrives,
+        // weaker in later waves. Ground targets keep the surface dive, so only x bends.
+        const k = this.assist * (1 - 0.5 * progress(this.n));
+        const t = T ? -T.z / (LASER_SPEED + (isEnemy(T.kind) ? 0 : this.speed)) : 1;
+        for (const sx of [-1, 1]) {
+            const gx = s.x + sx * 1.05,
+                gy = s.y + yo;
+            const vx = T ? ((T.x - gx) / t) * k : 0;
+            const vy = T && !isGround(T.kind) ? ((T.y - gy) / t) * k : dive;
+            this.mk("laser", gx, gy, -1.6, { vz: -LASER_SPEED, vx, vy, r: 0.35, hp: 1 });
+        }
         s.gun++;
         if (this.stage === "trench" && this.force) this.force = false;
         this.emit("laser", s.x, s.y, 0);
+    }
+
+    /** The nearest target inside the assist cone ahead of the ship, or null (assist off, none in the cone). */
+    private assistTarget(): Ent | null {
+        if (this.assist <= 0) return null;
+        const s = this.ship;
+        let best: Ent | null = null;
+        for (const e of this.ents) {
+            if (e.dead || !isTarget(e.kind) || e.z > -6 || e.z < -110) continue;
+            const reach = ASSIST_CONE * -e.z;
+            const ty = isGround(e.kind) ? s.y : e.y; // ground targets: any height (lasers dive)
+            if (Math.abs(e.x - s.x) > reach || Math.abs(ty - s.y) > reach) continue;
+            if (!best || e.z > best.z) best = e;
+        }
+        return best;
     }
 
     private fireTorpedo() {
@@ -556,6 +634,8 @@ export class Game {
         }
         if (!force && s.invuln > 0) return;
         s.invuln = 1.5;
+        this.chain = 0;
+        this.combo = 1;
         if (this.shields > 0) {
             this.shields--;
             this.emit("hit", s.x, s.y, 0, { value: this.shields });
@@ -576,7 +656,10 @@ export class Game {
                 e.z += e.vz * TICK;
                 e.y += e.vy * TICK;
                 e.x += e.vx * TICK;
-                if (e.z < -175 || e.y < 0.25) e.dead = true;
+                if (e.y < 0.25) {
+                    e.dead = true;
+                    if (this.stage === "surface") this.emit("impact", e.x, 0, e.z);
+                } else if (e.z < -175) e.dead = true;
                 continue;
             }
             if (e.kind === "torpedo") {
@@ -669,7 +752,8 @@ export class Game {
                 continue;
             }
             // Ground turrets and trench guns.
-            if (e.kind === "tower") {
+            if (e.kind === "node") e.rise = 1;
+            else if (e.kind === "tower") {
                 if (e.z > -95) e.rise = Math.min(1, e.rise + TICK * 1.2);
                 if (e.rise >= 1 && e.z < -22 && e.z > -105) {
                     e.cool -= TICK;
@@ -732,7 +816,7 @@ export class Game {
 
     private groundFire(e: Ent, muzzleY: number) {
         this.aimFireball(e.x, Math.max(0.6, muzzleY), e.z, this.wave.d.fireballSpeed * 0.95);
-        this.emit("fireball", e.x, muzzleY, e.z);
+        this.emit("fireball", e.x, muzzleY, e.z, { kind: e.kind });
     }
 
     // ---- Collisions ------------------------------------------------------------------------------
@@ -740,6 +824,7 @@ export class Game {
     private extent(e: Ent): [number, number] {
         if (e.kind === "tower") return [0, TOWER_H * Math.max(0.2, e.rise)];
         if (e.kind === "bunker") return [0, BUNKER_H];
+        if (e.kind === "node") return [0, NODE_H];
         return [e.y - e.r, e.y + e.r];
     }
 
@@ -758,7 +843,7 @@ export class Game {
                     }
                     continue;
                 }
-                const hz = T.kind === "fireball" ? 1.2 : T.kind === "tower" || T.kind === "bunker" ? 2 : 1.4;
+                const hz = T.kind === "fireball" ? 1.2 : isGround(T.kind) ? 2 : 1.4;
                 if (!(L.pz + hz >= T.z && L.z - hz <= T.z)) continue;
                 const [y0, y1] = this.extent(T);
                 const rr = T.kind === "fireball" ? 0.95 : T.r + 0.4;
@@ -796,10 +881,20 @@ export class Game {
                 const cx = e.px + (e.x - e.px) * f,
                     cy = e.py + (e.y - e.py) * f;
                 hit = Math.hypot(cx - s.x, cy - s.y) < SHIP_R + e.r;
-            } else if (isObstacle(e.kind)) hit = blocks(e, s.x, s.y, SHIP_R * 0.85);
-            else if (e.kind === "tower") hit = Math.abs(s.x - e.x) < e.r + SHIP_R * 0.7 && s.y - SHIP_R * 0.5 < TOWER_H * e.rise;
-            else if (e.kind === "bunker") hit = Math.abs(s.x - e.x) < e.r + SHIP_R * 0.7 && s.y - SHIP_R * 0.5 < BUNKER_H;
-            else hit = Math.hypot(s.x - e.x, s.y - e.y) < SHIP_R + e.r * 0.7;
+            } else if (isObstacle(e.kind)) {
+                hit = blocks(e, s.x, s.y, SHIP_R * 0.85);
+                // A near miss: cleared, but only just. Once per obstacle (obstacles don't use mode).
+                if (!hit && e.mode === 0 && blocks(e, s.x, s.y, SHIP_R * 0.85 + NEAR_MARGIN)) {
+                    e.mode = 1;
+                    const v = POINTS.near * this.combo;
+                    this.addScore(v);
+                    this.emit("near", s.x, s.y, 0, { kind: e.kind, value: v });
+                }
+                if (hit) e.mode = 1;
+            } else if (isGround(e.kind)) {
+                const top = e.kind === "tower" ? TOWER_H * e.rise : e.kind === "node" ? NODE_H : BUNKER_H;
+                hit = Math.abs(s.x - e.x) < e.r + SHIP_R * 0.7 && s.y - SHIP_R * 0.5 < top;
+            } else hit = Math.hypot(s.x - e.x, s.y - e.y) < SHIP_R + e.r * 0.7;
             if (!hit) continue;
             if (isEnemy(e.kind) || e.kind === "mine" || e.kind === "fireball") {
                 e.dead = true;
@@ -817,15 +912,29 @@ export class Game {
         e.flash = 0.12;
         if (e.hp > 0) return;
         e.dead = true;
+        const pts = ((POINTS as Record<string, number>)[e.kind] ?? 0) * this.combo;
+        this.addScore(pts);
+        this.bumpCombo();
         if (e.kind === "fireball") {
-            this.addScore(POINTS.fireball);
-            this.emit("pop", e.x, e.y, e.z, { kind: e.kind, value: POINTS.fireball });
+            this.emit("pop", e.x, e.y, e.z, { kind: e.kind, value: pts });
             return;
         }
-        const pts = (POINTS as Record<string, number>)[e.kind] ?? 0;
-        this.addScore(pts);
         if (e.kind === "tower" || e.kind === "bunker") this.turretsLeft--;
-        this.emit("kill", e.x, e.y + (e.kind === "tower" ? TOWER_H * 0.5 : 0), e.z, { kind: e.kind, value: pts });
+        if (e.kind === "node") {
+            this.nodeDown = true;
+            this.banner = "POWER NODE DOWN";
+        }
+        const y = e.kind === "tower" ? TOWER_H * 0.5 : e.kind === "node" ? NODE_H * 0.5 : 0;
+        this.emit("kill", e.x, e.y + y, e.z, { kind: e.kind, value: pts });
+    }
+
+    /** A kill extends the chain; every COMBO_STEP kills in it raise the multiplier. */
+    private bumpCombo() {
+        this.chain++;
+        this.chainT = COMBO_WINDOW;
+        const m = Math.min(COMBO_MAX, 1 + Math.floor(this.chain / COMBO_STEP));
+        if (m > this.combo) this.emit("combo", this.ship.x, this.ship.y, 0, { value: m });
+        this.combo = m;
     }
 
     private portHit(p: Ent) {

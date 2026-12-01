@@ -8,7 +8,8 @@
  *   - drawHud(game, best): writes each field only when its text or style actually changed, since
  *     identical DOM writes still cost a style recalculation every frame on phones. Top bar: the wave
  *     and its sector, the stage name and a stage progress bar. Bottom bar: six shield pips, score,
- *     best, and the torpedo prompt ("align with the port", then "lock: fire!").
+ *     best, the torpedo prompt ("align with the port", then "lock: fire!"), and the combo multiplier
+ *     while a chain of kills is running.
  *   - message(text, ms): a fading status line ("The Death Star is destroyed", "Use the Force").
  *   - floater(x, y, text, cls): a rising score that fades, at a screen position.
  *   - flash(kind): a brief full-screen flash (red when hit, white at the finale, gold for bonuses).
@@ -108,6 +109,9 @@ export function drawHud(g: Game, best: number) {
     }
     cls("h-force", "on", g.stage === "trench" && g.force);
     $("h-force").hidden = !(g.stage === "trench");
+    // The combo multiplier, only while a chain is running.
+    put("h-combo", g.combo > 1 ? `×${g.combo}` : "");
+    cls("h-combo", "show", g.combo > 1);
 }
 
 export function message(text: string, ms = 2200) {

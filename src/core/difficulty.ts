@@ -12,7 +12,8 @@
  *     wave MAX_DIFFICULTY_AT, where it holds. Inside a band it creeps up 20% of a band step, and
  *     each new band is a clear step up. Every knob is a blend a + (b - a) * t.
  *   - bandName(n): the band's rank, "Recruit" … "Mayhem".
- *   - Feature gates (FIRST_*): the wave a new enemy or obstacle first appears, so each is met alone.
+ *   - Feature gates (FIRST_*): the wave a new enemy, obstacle or wave modifier first appears, so each
+ *     is met alone.
  *
  * See also: world/waves.ts (uses every knob), core/game.ts; CONTRIBUTING.md "7. Procedural waves".
  */
@@ -41,6 +42,8 @@ export const FIRST_INTERCEPTORS = 4;
 export const FIRST_PILLARS = 6;
 export const FIRST_BOMBERS = 6;
 export const FIRST_MINES = 8;
+export const FIRST_NODES = 5; // a power node on the surface run
+export const FIRST_MODIFIERS = 10; // seeded wave modifiers (ion storm, ace squadron, barrage)
 
 export interface Difficulty {
     /** Seconds of dogfight before the Death Star comes into range. */

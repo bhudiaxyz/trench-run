@@ -11,6 +11,8 @@
  *     tumbling debris in the ship's colour, a shockwave ring, and a flash of light.
  *   - sparks(x, y, z, colour, n): a small spray (laser hits, spent fireballs, hull sparks).
  *   - trail(x, y, z, colour): one engine-trail cube; call it every frame or two.
+ *   - scorch(x, y, z, colour, speed): a glowing mark where a bolt lands, riding the world past.
+ *   - smoke(x, y, z): a dark puff trailing a damaged ship.
  *   - ring(x, y, z, colour, size): an expanding ring of cubes facing the camera.
  *   - update(dt): moves and shrinks everything; clear() removes it all (a new wave, a restart).
  *
@@ -24,7 +26,7 @@
 import * as THREE from "three";
 import { hdr } from "../render/voxel";
 
-const DEBRIS = 420;
+const DEBRIS = 640;
 const RINGS = 10;
 const RING_CUBES = 26;
 
@@ -42,6 +44,8 @@ interface Particle {
     ry: number;
     spin: number;
     drag: number;
+    /** Downward pull, units per second squared (smoke rises: negative). */
+    grav: number;
 }
 
 interface Ring {
@@ -81,7 +85,7 @@ export class Effects {
             scene.add(m);
         }
         for (let i = 0; i < DEBRIS; i++)
-            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0 });
+            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3 });
         this.flash = new THREE.PointLight(0xffb070, 0, 60, 1.6);
         scene.add(this.flash);
     }
@@ -90,7 +94,7 @@ export class Effects {
         // Reuse the oldest slot (a ring buffer): a pool full of live cubes just recycles.
         const i = this.cursor++ % DEBRIS;
         const p = this.parts[i];
-        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5 }, o);
+        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3 }, o);
         this.debris.setColorAt(i, colour);
         if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
         p.life = p.max;
@@ -156,6 +160,34 @@ export class Effects {
         });
     }
 
+    /** A glowing scorch on the hull where a bolt lands: it rides the world toward the camera at `speed`. */
+    scorch(x: number, y: number, z: number, colour: number, speed: number) {
+        this.emit(x, y, z, hdr(colour, 2), {
+            vz: speed,
+            max: rnd(0.8, 1.2),
+            size: rnd(0.3, 0.45),
+            spin: 0,
+            rx: 0,
+            ry: 0,
+            drag: 0,
+            grav: 0,
+        });
+    }
+
+    /** One puff of dark smoke from a damaged ship, drifting back and up. */
+    smoke(x: number, y: number, z: number) {
+        const c = this.tmp.setRGB(0.18, 0.19, 0.22);
+        this.emit(x, y, z, c, {
+            vx: rnd(-0.6, 0.6),
+            vy: rnd(0.3, 1),
+            vz: rnd(6, 10),
+            max: rnd(0.45, 0.7),
+            size: rnd(0.16, 0.3),
+            drag: 0.6,
+            grav: -1,
+        });
+    }
+
     ring(x: number, y: number, z: number, colour: number, size = 3) {
         if (this.rings.length >= RINGS) this.rings.shift();
         this.rings.push({ x, y, z, life: 0.55, max: 0.55, size });
@@ -185,7 +217,7 @@ export class Effects {
             p.life -= dt;
             const k = Math.exp(-p.drag * dt);
             p.vx *= k;
-            p.vy = p.vy * k - 3 * dt;
+            p.vy = p.vy * k - p.grav * dt;
             p.vz *= k;
             p.x += p.vx * dt;
             p.y += p.vy * dt;

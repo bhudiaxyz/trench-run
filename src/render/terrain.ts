@@ -18,7 +18,9 @@
  *     dishes only outside the flight box; trench: conduits, vent boxes and rib frames on the wall
  *     faces), and their panels are tinted in procedural plating patterns (2x2 plates, seam rows).
  *   - setSector(sector): recolours panels and glow from the wave's sector.
- *   - update(scroll, ...): positions the scrolling groups, pulses the glow strips.
+ *   - update(scroll, ...): positions the scrolling groups, pulses the glow strips (the trench's turn
+ *     red by `alarm` as the exhaust port nears).
+ *   - SurfaceField.heightAt(x, z, scroll): the panel top there (contact shadow, bolt scorches).
  *
  * Highlights
  *   - Material clipping planes are in world space, so the entry plane works inside a scrolling group.
@@ -27,7 +29,7 @@
  * See also: world/waves.ts (TRENCH_HALF), core/game.ts (entryZ, scroll), render/view.ts; CONTRIBUTING.md "14. Terrain".
  */
 import * as THREE from "three";
-import type { Sector } from "../core/palette";
+import { COLORS, type Sector } from "../core/palette";
 import { TRENCH_HALF } from "../world/waves";
 import { hash, hdr } from "./voxel";
 
@@ -209,6 +211,15 @@ export class SurfaceField {
 
     private lineBase = new THREE.Color(1, 1, 1);
 
+    /** The panel top under world (x, z) at this scroll, matching the panel heights built above. */
+    heightAt(x: number, z: number, scroll: number) {
+        const c = Math.round(x / CELL + (this.cols - 1) / 2);
+        if (c < 0 || c >= this.cols) return 0;
+        const r = Math.round((20 + (scroll % this.period) - z) / CELL);
+        const rr = ((r % this.P) + this.P) % this.P;
+        return 0.2 + hash(c, rr, 3) * hash(c + 9, rr, 5) * 1.1;
+    }
+
     dispose() {
         for (const m of [this.panels, this.windows, this.lines, this.greebles]) {
             m.geometry.dispose();
@@ -360,11 +371,13 @@ export class TrenchField {
     }
 
     private stripBase = new THREE.Color(1, 1, 1);
+    private alarmColor = hdr(COLORS.warn, 2.6);
 
-    update(scroll: number, entryZ: number, pulse: number) {
+    /** alarm 0..1: the glow strips turn red (the view strobes it as the exhaust port nears). */
+    update(scroll: number, entryZ: number, pulse: number, alarm = 0) {
         this.group.position.z = scroll % this.period;
         this.plane.constant = entryZ;
-        this.stripMat.color.copy(this.stripBase).multiplyScalar(pulse);
+        this.stripMat.color.copy(this.stripBase).lerp(this.alarmColor, alarm).multiplyScalar(pulse);
     }
 
     dispose() {

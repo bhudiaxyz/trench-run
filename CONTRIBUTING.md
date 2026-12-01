@@ -103,6 +103,12 @@ band: TIE fire rate, fireball speed and homing (from wave 6), dogfight length an
 counts, trench length, speed and obstacle counts. Bands are named Recruit, Cadet, Wingman, Veteran, Ace,
 Elite, Commander, Legend, Master, Mayhem. New enemies and obstacles arrive one at a time (`FIRST_*`).
 
+**Power node and modifiers.** From wave 5 (`FIRST_NODES`) the surface run carries one power node at
+its midpoint, placed across from its nearest turret. From wave 10 (`FIRST_MODIFIERS`) a seeded 60% of
+waves get a modifier (`Wave.mod`): `ion` (the view's fog far plane drops to `ION_FAR`, 115), `aces`
+(dogfight groups at 60% size, every fighter one hit tougher) or `barrage` (`fireEvery` x 0.8). The
+intro card names it. Neither touches the trench, so the validator is unaffected.
+
 ## 8. Game rules
 
 See `core/game.ts` for the full header. Highlights: six shields, 1.5 s of grace after a hit; lasers
@@ -111,15 +117,30 @@ torpedo magnetises toward the port if you fired lined up, and hits within `PORT_
 torpedo or flying past the port costs a shield and restarts the trench; a hit at zero shields
 starts a 2.4 s death pause, then game over. A port hit starts `boom`: 5.6 s of explosion, then the
 `clear` event (wave bonus, "Wave N complete") and a 2.4 s pause before the next wave. Scoring: TIE 1000, interceptor 1500, bomber 2000, Dark Lord
-5000, bunker 250, tower 500, wall gun 200, mine 150, port 25,000, Force 10,000, all turrets 10,000,
-wave clear 2500.
+5000, bunker 250, tower 500, power node 1500, wall gun 200, mine 150, near miss 100, port 25,000,
+Force 10,000, all turrets 10,000, wave clear 2500.
+
+**Combo.** Each kill (fireballs included) restarts a `COMBO_WINDOW` (2.5 s) chain; every
+`COMBO_STEP` (3) kills in a chain raise the multiplier, to `COMBO_MAX` (x4). It multiplies kill and
+near-miss points, and resets when a shield is lost or the chain lapses. **Near miss:** a trench
+obstacle that crosses the ship's plane without a hit, but within `NEAR_MARGIN` (0.9) of one, scores
+once. **Power node:** four hits, not a turret (it doesn't count toward the all-turrets bonus);
+destroying it sets `nodeDown`, and that wave's trench (and miss and boom) run at `NODE_SLOW` (0.85).
+A slower trench gives the ship more time, so every validated route stays flyable.
+
+**Aim assist** (`Game.assist`, 0..1): when a target (fighter, turret, node, wall gun or mine) sits
+within `ASSIST_CONE` (0.09, as |offset| / distance) of the ship's line, between 6 and 110 ahead, each
+bolt gets a sideways velocity toward where it will meet the target, scaled by `assist x (1 - 0.5 x
+progress)`. Ground targets bend in x only and keep the surface dive.
 
 ## 9. Input
 
 Keyboard (arrows or WASD to fly, Space to fire, X, B or Shift for the torpedo, Esc or P to pause, C
 camera, M sound), gamepad (left stick or d-pad; A, RT or RB fire; B, X or LT torpedo; Start pause),
 touch (an analog nipplejs stick, a fire button, a torpedo button that lights on lock). Auto-fire is an
-option (default on for touch) and pauses in the trench so the Force bonus stays possible.
+option (default on for touch) and pauses in the trench so the Force bonus stays possible. Aim assist
+is another (`save.assist`, default on for touch). Losing a shield freezes the run for a 70 ms
+hit-stop (`HIT_STOP` in `main.ts`) under the red edge flash.
 On touch screens the view shrinks to leave a strip below (portrait) or gutters beside (landscape) for the
 controls, so thumbs never cover the action.
 
@@ -135,6 +156,13 @@ hits and blasts. The Governor steps quality down at runtime (resolution, bloom, 
 **Distance fade.** The fog is near-black (the sector's ground tint x 0.12) from `FADE_NEAR` (18) to
 `FADE_FAR` (210): an enemy at the spawn distance shows at about a quarter of its brightness and
 brightens as it closes. The sky, planet and Death Star opt out of fog.
+
+**Feedback voxels.** A contact shadow (three stacked thin slabs, a stepped cross) sits on the panel
+top under the ship (`SurfaceField.heightAt`) or on the trench floor, smaller and fainter with
+height. A bolt that lands on the surface (the `impact` event) throws sparks and leaves a glowing
+scorch cube that rides the world past. Wall guns flare a small ring at the muzzle. Over the last 160
+units to the port the trench's glow strips strobe red (a steady tint under `prefers-reduced-motion`).
+At two shields or fewer a wing trails smoke and sparks.
 
 **Centring.** The chase camera looks straight down -z with a fixed small downward tilt, and follows the
 ship across only by `FOLLOW_X` (0.35), so the level's centre line (the trench's vanishing point) stays in
@@ -156,7 +184,8 @@ red and orange; Imperial cold grey with red or cyan lenses.
 and the Imperials are turned round in the view. Rigs: the X-wing's four S-foils open and close, its engine
 flames flicker, the pilot's head turns into the bank and the astromech's dome swings; towers rise and
 their heads yaw to track you; wall guns swivel; mines tumble. Roster: Pip (pilot), Blip (astromech),
-X-wing, Y-wing, TIE fighter, interceptor, bomber, the Dark Lord, seeker mine, bunker, laser tower, wall gun,
+X-wing, Y-wing, TIE fighter, interceptor, bomber, the Dark Lord, seeker mine, bunker, laser tower, power
+node (a ring rides up its glowing core), wall gun,
 fireball, and the catwalk, gate, pillar and exhaust port.
 
 ## 13. Backdrop
@@ -198,13 +227,13 @@ exist only beyond the entrance, so you dive into the trench seamlessly.
 **Procedural detail.** Each field has a second instanced layer of greebles from `hash()`: on the surface,
 vents, pipes, stacks with caps, cooling fins, lit sensor blocks and flush hatches (kept under 1.5 high
 inside the flight box so they never read as something to dodge), and beyond |x| = 12, outside the box,
-taller stepped superstructures, masts with lit tips and dishes that frame the lane; in the trench, conduit runs along the tiers, vent boxes, service hatches and rib frames every
-sixth row (standing under 0.3 proud of the wall face, so nothing reaches into the flight box). Panels
+taller stepped superstructures, masts with lit tips and dishes that frame the lane; in the trench,
+conduit runs along the tiers, vent boxes, service hatches and rib frames every sixth row (standing under 0.3 proud of the wall face, so nothing reaches into the flight box). Panels
 are tinted in plating patterns: 2x2 plates of alternating tone, darker seam rows, then noise.
 
 ## 15. Effects
 
-`fx/effects.ts`: one instanced cube pool for debris and sparks, one for shockwave rings, and a single
+`fx/effects.ts`: one instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
 point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
 Star's finale has its own layered effect (section 13).
 
@@ -238,7 +267,7 @@ Governor that steps resolution, bloom and dust down if frames stay slow.
 ## 19. Checks and tooling
 
 - `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield,
-  miss and wave-complete rules). No browser needed.
+  miss and wave-complete rules, aim assist, combo, near miss, power node, modifiers). No browser needed.
 - `npm run typecheck`, `npm run build`.
 - `python scripts/smoke.py`: browser smoke test on desktop and two phone layouts (Playwright), with a
   screenshot of every stage.
