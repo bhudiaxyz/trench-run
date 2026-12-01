@@ -184,8 +184,11 @@ export function toggleMute() {
 
 export const isMuted = () => muted;
 
-export function suspendAudio() {
-    if (ctx?.state === "running") void ctx.suspend();
+/** Suspends a running context; true if it was running (so an idle loop knows to resume it). */
+export function suspendAudio(): boolean {
+    if (ctx?.state !== "running") return false;
+    void ctx.suspend();
+    return true;
 }
 
 export function setMusic(m: MusicMode) {

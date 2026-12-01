@@ -16,6 +16,10 @@
  *   - frame(): rAF loop: update the run (unless paused) or the attract game (flown by the autopilot),
  *     drive the HUD, the music (per stage, tempo from low shields), the engine hum and the collision
  *     warning tick, and view.sync().
+ *   - Idle: when nothing simulates (paused, game over, a sheet over the menu, the menu under reduced
+ *     motion, or the menu on a touch screen untouched for MENU_IDLE_MS), the loop draws SETTLE seconds
+ *     more, then stops requesting frames and suspends audio. wake() restarts it on any key, pointer,
+ *     wheel, resize, returning tab or gamepad button (pads are polled every 120 ms while idle).
  *   - Commands: Esc / P / Start pause, M mute, C camera, R restart wave (paused), arrows / d-pad in menus.
  *
  * Usage
@@ -24,7 +28,8 @@
  * Highlights
  *   - The attract mode cycles the three stages (dogfight, surface, trench), flown by core/bot.ts.
  *   - A hidden tab or lost focus pauses a run, and releases held keys.
- *   - window.__game exposes the live Game read-only for browser smoke tests.
+ *   - window.__game exposes the live Game read-only for browser smoke tests; window.__running is
+ *     false while the loop idles.
  *
  * See also: core/game.ts, render/view.ts, ui/menu.ts, ui/hud.ts, player/input.ts, fx/audio.ts;
  * CONTRIBUTING.md "3. Architecture" and "17. UI, menus and progress".
@@ -113,6 +118,18 @@ let warnT = 0;
 /** Seconds of hit-stop left: the run freezes for a beat when a shield is lost. */
 let hitStop = 0;
 const HIT_STOP = 0.07;
+/** Seconds the loop keeps drawing once nothing simulates (effects settle, the game-over jingle ends), before it idles. */
+const SETTLE = 2;
+/** Touch screens: the menu's attract reel stops after this long without input, to save battery. */
+const MENU_IDLE_MS = 45_000;
+/** Reduced motion: no attract reel, so the menu idles too. */
+const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Idle: the loop stops requesting frames when nothing simulates; wake() restarts it.
+let running = false;
+let activeAt = 0;
+let lastInput = performance.now();
+/** The idle loop suspended a playing AudioContext, so waking resumes it. */
+let audioIdled = false;
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
 const body = document.body;
@@ -170,7 +187,7 @@ async function startup() {
     await step(4);
     await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
     await step(STEPS.length);
-    requestAnimationFrame(frame);
+    wake();
     showMenu();
 }
 
@@ -395,7 +412,27 @@ function waveFacts(g: Game) {
     return `${w.d.spaceSeconds}s dogfight · ${turrets} · ${obstacles} trench obstacles${mod}`;
 }
 
+/** Restart an idle loop (any input, resize, a returning tab) and note the input for the menu's idle timer. */
+function wake() {
+    lastInput = activeAt = performance.now();
+    if (audioIdled) ((audioIdled = false), unlock());
+    if (running || !view) return;
+    running = true;
+    last = lastRender = performance.now();
+    owed = 0;
+    requestAnimationFrame(frame);
+}
+
 function frame(now: number) {
+    // The menu reel plays unless a sheet covers it, motion is reduced, or a touch device has sat untouched.
+    const touring = !game && !STILL && !sheetOpen() && !(isTouch && now - lastInput > MENU_IDLE_MS);
+    if ((game && !paused) || touring) activeAt = now;
+    else if (now - activeAt > SETTLE * 1000) {
+        // Idle: no frames, no GPU work, audio suspended, until wake().
+        running = false;
+        audioIdled = suspendAudio();
+        return;
+    }
     requestAnimationFrame(frame);
     // Cap the render rate (phones and tablets: 60 fps even on 90 / 120 Hz screens; the game ticks at 40 Hz,
     // so more frames only cost heat and battery). Time owed carries over, so a 90 Hz screen still averages 60.
@@ -439,8 +476,10 @@ function frame(now: number) {
     } else {
         current = attract;
         pollPads();
-        attract.update(dt, autopilot(attract));
-        if (attract.time > ATTRACT_SECONDS || attract.phase !== "play") newAttract();
+        if (touring) {
+            attract.update(dt, autopilot(attract));
+            if (attract.time > ATTRACT_SECONDS || attract.phase !== "play") newAttract();
+        }
     }
     if (current !== shownGame) {
         shownGame = current;
@@ -477,6 +516,7 @@ function wireEvents() {
         }
     });
     setPadHandler((b) => {
+        wake();
         if (b === "pause") return togglePause();
         if (!inMenu()) return;
         if (b in PAD_DIRS) menuNav(...PAD_DIRS[b]);
@@ -488,11 +528,18 @@ function wireEvents() {
     document.addEventListener("visibilitychange", () => {
         governor?.reset();
         if (document.hidden && game && !paused && game.phase !== "over") togglePause();
+        if (!document.hidden) wake();
     });
+    // Any input or resize wakes an idle loop (a resize clears the canvas, so it must redraw).
+    // Gamepads fire no events, so they are polled slowly while idle; their handler wakes the loop.
+    for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "resize"] as const)
+        addEventListener(ev, wake, { passive: true });
+    setInterval(() => !running && pollPads(), 120);
     $(".ls-controls").textContent = isTouch
         ? "Tap a menu item to begin"
         : HELP.map(([k, a]) => `${k}: ${a}`).join("   ·   ");
     Object.defineProperty(window, "__game", { get: () => game });
+    Object.defineProperty(window, "__running", { get: () => running });
 }
 
 applyUiColors();

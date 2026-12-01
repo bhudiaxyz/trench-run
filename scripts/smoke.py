@@ -10,7 +10,8 @@ Checks, on desktop (1280 x 720), a portrait phone (412 x 860, touch) and a lands
   - flying moves the ship, and holding fire spawns lasers;
   - every attack stage renders without page errors: dogfight, approach, surface and trench
     (the test jumps stages with window.__game.load(n, stage) and screenshots each);
-  - pause opens and resumes; the touch buttons press and release.
+  - pause opens, the loop idles while paused, and resuming wakes it and play continues;
+    the touch buttons press and release.
 Screenshots of every step are saved to out_dir (default: shots/). Software GL is slow, so every
 check polls window.__game instead of sleeping for fixed times.
 """
@@ -85,8 +86,13 @@ def run(p, name, viewport, touch):
         page.keyboard.press("Escape")
     page.wait_for_selector("#pause.open", timeout=10_000)
     page.screenshot(path=OUT / f"{name}-pause.png")
+    # Paused, the loop settles and then idles (no frames); resuming wakes it.
+    page.wait_for_function("window.__running === false", timeout=15_000)
     page.click("#pause nav button >> nth=0")
     page.wait_for_selector("#pause:not(.open)", state="attached", timeout=10_000)
+    page.wait_for_function("window.__running === true", timeout=5_000)
+    t0 = page.evaluate("window.__game.time")
+    page.wait_for_function(f"window.__game.time > {t0}", timeout=10_000)
 
     assert not errors, f"{name}: page errors: {errors}"
     browser.close()

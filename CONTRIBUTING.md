@@ -264,6 +264,15 @@ camera, sound). Pause, game over, a wave title card. Progress (best score, deepe
 `high`, `mobile-high`, `mid`, `low`, chosen from the GPU string, with a `?tier=` override and a runtime
 Governor that steps resolution, bloom and dust down if frames stay slow.
 
+**Idle** (`main.ts`, the approach of thrust-force). Phones and tablets cap rendering at `maxFps`. When
+nothing simulates (paused, game over, a sheet open over the menu, the menu under
+`prefers-reduced-motion`, or the menu on a touch screen with no input for `MENU_IDLE_MS`, 45 s), the
+loop keeps drawing for `SETTLE` (2 s) so effects come to rest and the game-over jingle ends, then
+stops requesting frames and suspends audio: no CPU or GPU work while idle, and the canvas keeps its
+last frame. `wake()` restarts it on any key, pointer, wheel or resize, a returning tab, or a gamepad
+button (pads have no events, so they are polled every 120 ms while idle), and resumes the audio the
+idle suspended. The smoke test checks that a paused run idles and that resuming wakes it.
+
 ## 19. Checks and tooling
 
 - `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield,
