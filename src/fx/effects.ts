@@ -150,7 +150,7 @@ export class Effects {
     }
 
     trail(x: number, y: number, z: number, colour: number) {
-        this.emit(x, y, z, hdr(colour, 2.1), {
+        this.emit(x, y, z, hdr(colour, 1.75), {
             vx: rnd(-0.3, 0.3),
             vy: rnd(-0.3, 0.3),
             vz: rnd(6, 10),

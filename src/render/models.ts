@@ -169,8 +169,8 @@ export function xwingModel(): Character {
     ];
     // Flame glow kept a notch under the ship's other lights so the bloom halo doesn't swamp it.
     const flameBoxes: Box[] = [
-        [0, -1, 0, 3, 3, 2, engine, 2.65],
-        [1, 0, 2, 1, 1, 3, 0xffe0a0, 3.1],
+        [0, -1, 0, 3, 3, 2, engine, 2.15],
+        [1, 0, 2, 1, 1, 3, 0xffe0a0, 2.5],
     ];
     const wings: { j: THREE.Group; sign: number }[] = [];
     const flames: THREE.Group[] = [];
