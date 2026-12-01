@@ -1,12 +1,13 @@
 # Trench Run
 
-A browser clone of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target.
-A voxel homage to the 1983 arcade game: dogfight, skim the surface, torpedo the exhaust port, then do it again, harder.
+A browser clone of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target. 
 
-Built with TypeScript, Vite and three.js. Plays on desktop, tablets and (especially) phones.
+A voxel-based homage to the 1983 arcade game: dogfight, skim the surface, torpedo the exhaust port, then do it again, harder.
+
+Built with TypeScript, Vite and three.js. Plays on desktop, tablets and mobile phones.
 
 > An unofficial fan project. All art is procedural voxels and all sound is synthesised in the
-> browser: no Lucasfilm assets.
+> browser: no Lucasfilm assets used.
 
 ## Play
 
