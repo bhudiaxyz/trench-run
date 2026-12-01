@@ -1,8 +1,7 @@
 # Trench Run
 
-A browser clone of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target. A voxel, pixel-art homage to the 1983 vector arcade game *Star Wars*, in the browser. Dogfight TIE
-fighters and the Dark Lord, skim the Death Star's surface under fire, then fly the trench and drop a
-proton torpedo into the exhaust port. Do it again, harder.
+A browser clone of the classic Star Wars game: dodge enemy fire, blast the fighters, race the trench, hit the target.
+A voxel homage to the 1983 arcade game: dogfight, skim the surface, torpedo the exhaust port, then do it again, harder.
 
 Built with TypeScript, Vite and three.js. Plays on desktop, tablets and (especially) phones.
 
@@ -25,8 +24,8 @@ npm run dev        # http://localhost:5192/trench-run/
 2. **Surface** (not in wave 1). Skim the Death Star. Wave 2: artillery bunkers. Wave 3 on: laser towers
    that rise to meet you. Destroy every turret for a bonus.
 3. **Trench.** Fly it, dodging catwalks, gates, pillars, wall guns and mines. When the brackets turn
-   green, fire the torpedo. A hit destroys the Death Star and awards a bonus shield. A miss costs a
-   shield and you fly the trench again.
+   green, fire the torpedo. A hit destroys the Death Star and awards a bonus shield, and after a short
+   pause the next wave begins. A miss costs a shield and you fly the trench again.
 
 You have **six shields**; a hit with none left ends the run. **Use the Force:** hit the port without
 having fired a laser in the trench for a bonus.
@@ -47,8 +46,12 @@ having fired a laser in the trench for a bonus.
 - **Procedural everything.** Waves are seeded and unbounded. Every trench is proven flyable by a
   validator (the counterpart of Mayhem Miner's solver). Twelve sectors from the Solar System, then
   generated ones, recolour the nebula, the voxel planet, the Death Star and the trench lighting.
-- **Modern twist.** HDR neon and bloom, a pixel-art nebula sky, a voxel Death Star that explodes cube
-  by cube, a banking chase camera (or cockpit view), and obstacles that glow red when you are on a collision course.
+- **Modern twist.** HDR neon and bloom; a subdued pixel-art nebula sky; a voxel Death Star whose finale
+  mixes flying, cooling hull cubes with spark particles and shockwave rings; greebled, plated voxel
+  surfaces and trench walls; things in the distance that brighten as they close in; a banking chase
+  camera (or cockpit view) that keeps the level centred; and obstacles that glow red when you are on a
+  collision course.
+- **Space-opera look.** Hollow gold title capitals, wide-tracked menus and a HUD like a targeting readout.
 - **Phone first.** A controls strip or gutters keep thumbs off the action; the field of view widens on
   tall screens; a quality governor keeps frame rates smooth.
 
@@ -67,8 +70,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the architecture, rules, generation a
 
 ## Acknowledgements
 
-Reuses much of Mayhem Miner (voxel rigs, palette and seeded generation, splash, menu, input, audio) and
-voxel-planet (sky shader, Solar System palettes, noise), after the thrust-force project's layout. Reference
-points: Wikipedia's article on the 1983 game, KR48VR/deathstar-trench-run and PhiloLabs/fable51-worlds.
+Reuses much of [Mayhem Miner](https://github.com/bhudiaxyz/mayhem-miner) (voxel rigs, palette and seeded generation, splash, menu, input, audio) and
+[Voxel Planet](https://github.com/bhudiaxyz/voxel-planet) (sky shader, Solar System palettes, noise), after the [Thrust Force](https://github.com/bhudiaxyz/thrust-force) project's layout. Reference
+points: Wikipedia's article on the 1983 game, [deathstar-trench-run](https://github.com/KR48VR/deathstar-trench-run) and [fable51-worlds](https://github.com/PhiloLabs/fable51-worlds/tree/main/death-star-trench-run).
 
 MIT licensed.

@@ -13,6 +13,9 @@
  *     and the trench's entrance (only terrain nearer than the entrance is still surface).
  *   - TrenchField: two stepped walls and a floor with glow strips, clipped to the far side of the
  *     entrance (entryZ), so the walls close in around the ship as it dives into the trench.
+ *   - Greebles: both fields carry a second instanced layer of small hull detail (surface: vents,
+ *     pipes and stacks on top of the panels; trench: conduits, vent boxes and rib frames on the wall
+ *     faces), and their panels are tinted in procedural plating patterns (2x2 plates, seam rows).
  *   - setSector(sector): recolours panels and glow from the wave's sector.
  *   - update(scroll, ...): positions the scrolling groups, pulses the glow strips.
  *
@@ -20,7 +23,7 @@
  *   - Material clipping planes are in world space, so the entry plane works inside a scrolling group.
  *   - Each field is a few instanced draws: the cost does not grow with the length of the run.
  *
- * See also: world/waves.ts (TRENCH_HALF), core/game.ts (entryZ, scroll), render/view.ts; DESIGN.md "14. Terrain".
+ * See also: world/waves.ts (TRENCH_HALF), core/game.ts (entryZ, scroll), render/view.ts; CONTRIBUTING.md "14. Terrain".
  */
 import * as THREE from "three";
 import type { Sector } from "../core/palette";
@@ -47,6 +50,8 @@ export class SurfaceField {
     private windows: THREE.InstancedMesh;
     private lines: THREE.InstancedMesh;
     private lineMat: THREE.MeshBasicMaterial;
+    private greebles: THREE.InstancedMesh;
+    private greebleBase: number[] = [];
     private cols = 25;
     private P = 32;
     private rows = this.P * 6;
@@ -65,8 +70,18 @@ export class SurfaceField {
         const crossRows = Math.ceil(this.rows / 4);
         const longCols = Math.ceil(this.cols / 4);
         this.lines = instanced(new THREE.BoxGeometry(1, 1, 1), this.lineMat, crossRows + longCols);
+        this.greebles = instanced(new THREE.BoxGeometry(1, 1, 1), mat.clone(), n * 2);
+        (this.greebles.material as THREE.MeshStandardMaterial).clippingPlanes = clip;
         const d = new THREE.Object3D();
-        let wi = 0;
+        let wi = 0,
+            gi = 0;
+        const greeble = (x: number, y: number, z: number, sx: number, sy: number, sz: number, k: number) => {
+            d.position.set(x, y + sy / 2, z);
+            d.scale.set(sx, sy, sz);
+            d.updateMatrix();
+            this.greebles.setMatrixAt(gi++, d.matrix);
+            this.greebleBase.push(k);
+        };
         for (let r = 0; r < this.rows; r++)
             for (let c = 0; c < this.cols; c++) {
                 const h = 0.2 + hash(c, r % this.P, 3) * hash(c + 9, r % this.P, 5) * 1.1;
@@ -75,7 +90,22 @@ export class SurfaceField {
                 d.scale.set(CELL * 0.94, h, CELL * 0.94);
                 d.updateMatrix();
                 this.panels.setMatrixAt(i, d.matrix);
-                this.base.push(new THREE.Color().setScalar(0.7 + 0.5 * hash(c, r % this.P, 11)));
+                // Plating: 2x2 plates of alternating tone, a dark seam row every eighth, then noise.
+                const rr = r % this.P;
+                const plate = ((c >> 1) + (rr >> 1)) & 1 ? 0.9 : 1.05;
+                const seam = rr % 8 === 0 ? 0.75 : 1;
+                this.base.push(new THREE.Color().setScalar((0.7 + 0.5 * hash(c, rr, 11)) * plate * seam));
+                // Greebles on top: kept low (top under 1.5) so they never read as something to dodge.
+                const g = hash(c, rr, 23),
+                    x = (c - (this.cols - 1) / 2) * CELL,
+                    z = 20 - r * CELL;
+                if (g > 0.84) greeble(x, h, z, CELL * 0.6, 0.16, CELL * 0.4, 0.55); // vent
+                else if (g > 0.74) greeble(x + (hash(c, rr, 29) - 0.5) * 0.8, h, z, 0.22, 0.2, CELL, 0.85); // pipe
+                else if (g > 0.68 && h < 0.9) {
+                    const sh = 0.25 + 0.3 * hash(c, rr, 31); // stack, with a smaller cap
+                    greeble(x, h, z, 0.55, sh, 0.55, 1.15);
+                    greeble(x, h + sh, z, 0.3, 0.12, 0.3, 0.7);
+                } else if (g < 0.05) greeble(x, h, z, CELL * 0.8, 0.08, CELL * 0.8, 0.6); // hatch
                 if (hash(c, r % this.P, 17) > 0.9) {
                     d.position.set((c - (this.cols - 1) / 2) * CELL, h + 0.06, 20 - r * CELL);
                     d.scale.set(1, 1, 1);
@@ -99,7 +129,8 @@ export class SurfaceField {
             this.lines.setMatrixAt(li++, d.matrix);
         }
         this.lines.count = li;
-        for (const m of [this.panels, this.windows, this.lines]) {
+        this.greebles.count = gi;
+        for (const m of [this.panels, this.windows, this.lines, this.greebles]) {
             m.instanceMatrix.needsUpdate = true;
             this.group.add(m);
         }
@@ -114,6 +145,8 @@ export class SurfaceField {
             this.panels.setColorAt(i, c);
         }
         if (this.panels.instanceColor) this.panels.instanceColor.needsUpdate = true;
+        this.greebleBase.forEach((k, i) => this.greebles.setColorAt(i, c.copy(hull).lerp(light, 0.3).multiplyScalar(k)));
+        if (this.greebles.instanceColor) this.greebles.instanceColor.needsUpdate = true;
         const w = hdr(s.glow, 1.6);
         for (let i = 0; i < this.windows.count; i++) this.windows.setColorAt(i, w);
         if (this.windows.instanceColor) this.windows.instanceColor.needsUpdate = true;
@@ -135,7 +168,7 @@ export class SurfaceField {
     private lineBase = new THREE.Color(1, 1, 1);
 
     dispose() {
-        for (const m of [this.panels, this.windows, this.lines]) {
+        for (const m of [this.panels, this.windows, this.lines, this.greebles]) {
             m.geometry.dispose();
             (m.material as THREE.Material).dispose();
             m.dispose();
@@ -153,6 +186,8 @@ export class TrenchField {
     private floor: THREE.InstancedMesh;
     private strips: THREE.InstancedMesh;
     private stripMat: THREE.MeshBasicMaterial;
+    private greebles: THREE.InstancedMesh;
+    private greebleBase: number[] = [];
     private P = 24;
     private rows = this.P * 4;
     private period = this.P * CELL;
@@ -171,9 +206,21 @@ export class TrenchField {
         this.floor = instanced(new THREE.BoxGeometry(1, 1, 1), wmat.clone(), nFloor);
         (this.floor.material as THREE.MeshStandardMaterial).clippingPlanes = clip;
         this.strips = instanced(new THREE.BoxGeometry(1, 1, 1), this.stripMat, nWall + this.rows * 2);
+        this.greebles = instanced(new THREE.BoxGeometry(1, 1, 1), wmat.clone(), nWall * 2 + this.rows * 2);
+        (this.greebles.material as THREE.MeshStandardMaterial).clippingPlanes = clip;
         const d = new THREE.Object3D();
         let wi = 0,
-            si = 0;
+            si = 0,
+            gi = 0;
+        // A box standing proud of a wall face (face at |x| = f) by `out`; protrusion stays under 0.3
+        // so detail never reaches into the flight box.
+        const onFace = (side: number, f: number, out: number, y: number, z: number, h: number, l: number, k: number) => {
+            d.position.set(side * (f - out / 2 + 0.01), y, z);
+            d.scale.set(out, h, l);
+            d.updateMatrix();
+            this.greebles.setMatrixAt(gi++, d.matrix);
+            this.greebleBase.push(k);
+        };
         const th = 2.4;
         for (let r = 0; r < this.rows; r++) {
             const z = 20 - r * CELL;
@@ -186,8 +233,16 @@ export class TrenchField {
                     d.scale.set(depth, th - 0.08, CELL * 0.96);
                     d.updateMatrix();
                     this.walls.setMatrixAt(wi, d.matrix);
-                    this.wallBase.push(0.75 + 0.5 * k);
+                    this.wallBase.push((0.75 + 0.5 * k) * ((r >> 1) & 1 ? 0.94 : 1.04));
                     wi++;
+                    const face = TRENCH_HALF - pro;
+                    const rr = r % this.P;
+                    // A conduit run along the tier's top, broken here and there.
+                    if (t % 2 === 0 && hash(rr, t, side + 51) > 0.2) onFace(side, face, 0.2, (t + 1) * th - 0.35, z, 0.18, CELL, 0.6);
+                    // Vent boxes and service hatches.
+                    const g = hash(rr, t, side + 61);
+                    if (g > 0.72) onFace(side, face, 0.22, t * th + 0.6 + hash(rr, t, 67) * 1.0, z, 0.55, CELL * 0.6, 0.5);
+                    else if (g < 0.12) onFace(side, face, 0.08, t * th + th / 2, z, th * 0.6, CELL * 0.7, 1.2);
                     // A glow strip along the base of every other tier, on the panel's face.
                     if (t % 2 === 1 && hash(r % this.P, t, 29) > 0.25) {
                         d.position.set(side * (TRENCH_HALF - pro - 0.02), t * th + 0.25, z);
@@ -196,6 +251,9 @@ export class TrenchField {
                         this.strips.setMatrixAt(si++, d.matrix);
                     }
                 }
+            // Rib frames: a vertical beam up each wall every sixth row.
+            if (r % 6 === 0)
+                for (const side of [-1, 1]) onFace(side, TRENCH_HALF - 0.9, 0.28, (this.tiers * th) / 2, z, this.tiers * th, 0.45, 0.45);
             // Floor tiles across the trench, and lights along its two edges.
             for (let c = 0; c < fcols; c++) {
                 const h = 0.06 + hash(c, r % this.P, 41) * 0.16;
@@ -203,7 +261,8 @@ export class TrenchField {
                 d.scale.set((TRENCH_HALF * 2) / fcols - 0.06, h, CELL * 0.94);
                 d.updateMatrix();
                 this.floor.setMatrixAt(r * fcols + c, d.matrix);
-                this.floorBase.push(0.7 + 0.5 * hash(c, r % this.P, 43));
+                const seam = r % 4 === 0 ? 0.7 : (c + (r >> 1)) & 1 ? 0.92 : 1.04;
+                this.floorBase.push((0.7 + 0.5 * hash(c, r % this.P, 43)) * seam);
             }
             if (r % 2 === 0)
                 for (const side of [-1, 1]) {
@@ -215,7 +274,8 @@ export class TrenchField {
         }
         this.walls.count = wi;
         this.strips.count = si;
-        for (const m of [this.walls, this.floor, this.strips]) {
+        this.greebles.count = gi;
+        for (const m of [this.walls, this.floor, this.strips, this.greebles]) {
             m.instanceMatrix.needsUpdate = true;
             this.group.add(m);
         }
@@ -233,7 +293,8 @@ export class TrenchField {
             c.copy(hull).lerp(light, 0.1).multiplyScalar(k * 0.8);
             this.floor.setColorAt(i, c);
         });
-        for (const m of [this.walls, this.floor]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        this.greebleBase.forEach((k, i) => this.greebles.setColorAt(i, c.copy(hull).lerp(light, 0.25).multiplyScalar(k)));
+        for (const m of [this.walls, this.floor, this.greebles]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
         this.stripBase.copy(hdr(s.glow, 1.7));
     }
 
@@ -246,7 +307,7 @@ export class TrenchField {
     }
 
     dispose() {
-        for (const m of [this.walls, this.floor, this.strips]) {
+        for (const m of [this.walls, this.floor, this.strips, this.greebles]) {
             m.geometry.dispose();
             (m.material as THREE.Material).dispose();
             m.dispose();

@@ -19,7 +19,7 @@
  *     at zero intensity, so lights never change the shader programs and nothing allocates per frame.
  *   - Cubes shrink to nothing over their life rather than fading, which stays crisp and unlit.
  *
- * See also: render/view.ts (calls it from game events); DESIGN.md "15. Effects".
+ * See also: render/view.ts (calls it from game events); CONTRIBUTING.md "15. Effects".
  */
 import * as THREE from "three";
 import { hdr } from "../render/voxel";

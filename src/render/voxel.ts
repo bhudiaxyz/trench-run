@@ -21,7 +21,7 @@
  *     wing. view.ts turns the Imperial ships round (rotation.y = PI) so they face the player.
  *   - Glow voxels use MeshBasicMaterial with toneMapped off and an HDR colour, so bloom picks them up.
  *
- * See also: render/models.ts (the roster), render/view.ts; DESIGN.md "12. Voxel models".
+ * See also: render/models.ts (the roster), render/view.ts; CONTRIBUTING.md "12. Voxel models".
  */
 import * as THREE from "three";
 

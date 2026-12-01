@@ -10,10 +10,14 @@
  *   - SpaceSky: a camera-following sphere with a fragment shader: fBm nebula and a Milky Way band
  *     (the GLSL of the sibling voxel-planet project's sky), posterised and sampled on a coarse
  *     direction grid so every nebula patch and star is a chunky pixel. Slow drift keeps it alive.
- *   - VoxelPlanet: a half-shell of cubes shaded by latitude bands and Noise3, with optional rings.
- *   - DeathStar: a front-hemisphere shell of cubes with an equatorial trench, panel lines and a
- *     superlaser dish glowing green. setScale / explode(e) drive the approach and the finale; on
- *     explode every cube flies outward, tumbling and shrinking.
+ *     The nebula is drawn at NEBULA_K brightness so it never competes with play.
+ *   - VoxelPlanet: a half-shell of cubes shaded by latitude bands and Noise3, with storm spots and
+ *     optional rings.
+ *   - DeathStar: a front-hemisphere shell of cubes with an equatorial trench, city-block plating,
+ *     panel lines, lit windows and a superlaser dish glowing green, drawn at DEATH_STAR_K while whole.
+ *     explode(e) is the finale (after thrust-force's explosions): a faceted white-hot core, hull
+ *     cubes that ignite, fly out and cool through an ember ramp, additive spark particles (a sphere
+ *     and an equatorial disc) and three additive shockwave rings.
  *   - VoxelText: lines of glowing 5x7-pixel letters made of cubes (the grid that "spells out" the
  *     message on the approach, as in the 1983 game).
  *   - DustField: line-segment streaks that rush toward the camera, longer the faster you fly.
@@ -24,13 +28,18 @@
  *     draw each and no lights; glow colours are HDR (bloom picks them up).
  *   - setSector(sector) recolours without rebuilding geometry where it can.
  *
- * See also: core/palette.ts, render/view.ts; DESIGN.md "13. Backdrop".
+ * See also: core/palette.ts, render/view.ts; CONTRIBUTING.md "13. Backdrop".
  */
 import * as THREE from "three";
 import { Noise3 } from "../core/noise3";
 import { COLORS, type Sector } from "../core/palette";
 import { rng } from "../core/random";
-import { hdr } from "./voxel";
+import { hash, hdr } from "./voxel";
+
+/** Nebula and Milky Way brightness (stars are not dimmed). */
+const NEBULA_K = 0.35;
+/** The Death Star's hull brightness while whole: dim enough not to compete with play. */
+const DEATH_STAR_K = 0.75;
 
 // ---- Sky --------------------------------------------------------------------------------------------
 
@@ -50,6 +59,7 @@ uniform vec3 uStar;
 uniform vec3 uDrift;
 uniform float uTime;
 uniform float uPix;
+uniform float uNebK;
 
 float h3(vec3 p) {
     p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
@@ -87,7 +97,8 @@ void main() {
     float bd = dot(q, normalize(vec3(0.25, 0.92, 0.3))) * 3.2;
     float band = exp(-bd * bd);
     col += mix(uNebB, uStar, 0.35) * band * 0.22 * (0.5 + n1);
-    col = floor(col * 6.0 + 0.5) / 6.0;
+    // Posterise, then dim: the nebula stays a quiet backdrop so the play plane holds the eye.
+    col = floor(col * 6.0 + 0.5) / 6.0 * uNebK;
     // Stars: one cell, one pixel.
     vec3 sc = floor(d * uPix * 1.7);
     float r = h3(sc);
@@ -113,6 +124,7 @@ export class SpaceSky {
                 uDrift: { value: new THREE.Vector3() },
                 uTime: { value: 0 },
                 uPix: { value: pixels },
+                uNebK: { value: NEBULA_K },
             },
             side: THREE.BackSide,
             depthWrite: false,
@@ -187,7 +199,10 @@ export function planetVoxels(s: Sector, seed: number, R = 14): Cube[] {
                 const t = (lat * 0.5 + 0.5) * bands.length * 1.6 + wob * 3.2;
                 const band = bands[((Math.floor(t) % bands.length) + bands.length) % bands.length];
                 const lit = 0.18 + 0.82 * Math.max(0, n.dot(SUN));
-                const c = band.clone().multiplyScalar(lit * (0.92 + 0.16 * noise.get(x * 0.5, y * 0.5, z * 0.5)));
+                // Storm ovals and pale spots: thresholded noise in posterised voxel blotches.
+                const spot = noise.get(x * 0.22 + 5, y * 0.5, z * 0.22);
+                const k = spot > 0.42 ? 1.18 : spot < -0.42 ? 0.78 : 1;
+                const c = band.clone().multiplyScalar(lit * k * (0.92 + 0.16 * noise.get(x * 0.5, y * 0.5, z * 0.5)));
                 out.push({ x, y, z, c });
             }
     return out;
@@ -272,7 +287,9 @@ export function deathStarVoxels(s: Sector, R = 22): (Cube & { glow: boolean })[]
                 if (r > hi || r < lo) continue;
                 const nn = noise.fbm(x * 0.25, y * 0.25, z * 0.25, 3, 2, 0.5);
                 const lit = 0.3 + 0.7 * Math.max(0, n.dot(SUN));
-                let c = hull.clone().lerp(light, 0.35 + nn * 0.6).multiplyScalar(lit);
+                // City blocks: 4-voxel cells, each a shade of its own, so the hull reads as plating.
+                const block = 0.82 + 0.3 * hash(x >> 2, y >> 2, z >> 2);
+                let c = hull.clone().lerp(light, 0.35 + nn * 0.6).multiplyScalar(lit * block);
                 let glow = false;
                 if (ang < 0.07) {
                     c = green.clone();
@@ -283,11 +300,58 @@ export function deathStarVoxels(s: Sector, R = 22): (Cube & { glow: boolean })[]
                     c = lineGlow.clone();
                     glow = true;
                 } else if (x % 8 === 0 || y % 8 === 0 || z % 8 === 0) c.multiplyScalar(0.7);
+                else if (hash(x, y, z) > 0.985) c = light.clone().multiplyScalar(0.6 + lit); // a lit window
                 out.push({ x, y, z, c, glow });
             }
     return out;
 }
 
+/** Cooling embers, after thrust-force: t = life left, 1 (white-hot) .. 0 (soot). HDR. */
+const EMBER: [number, THREE.Color][] = [
+    [1.0, new THREE.Color(3.0, 2.9, 1.8)],
+    [0.7, new THREE.Color(3.0, 1.8, 0.4)],
+    [0.45, new THREE.Color(3.0, 0.6, 0.15)],
+    [0.15, new THREE.Color(0.5, 0.1, 0.05)],
+    [0.0, new THREE.Color(0.12, 0.08, 0.08)],
+];
+function ember(t: number, out: THREE.Color) {
+    for (let i = 1; i < EMBER.length; i++) {
+        const [t1, c1] = EMBER[i];
+        if (t >= t1) return out.copy(c1).lerp(EMBER[i - 1][1], Math.min(1, (t - t1) / (EMBER[i - 1][0] - t1)));
+    }
+    return out.copy(EMBER[EMBER.length - 1][1]);
+}
+
+/** A soft round sprite for the spark particles (alpha mask; colour comes from vertices). */
+function dotTexture() {
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const g = c.getContext("2d")!;
+    const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.4, "rgba(255,255,255,0.6)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 32, 32);
+    return new THREE.CanvasTexture(c);
+}
+
+const SPARKS = 1400;
+const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+};
+
+/**
+ * The Death Star, and its end. explode(e) is stateless in e (0 whole .. ~1.7 gone), so the finale
+ * scrubs cleanly and nothing allocates per frame. It layers, after thrust-force's ship explosions:
+ *   - a faceted white-hot core that swells out of the station and burns out;
+ *   - the hull cubes, igniting in a staggered wave, flying out and tumbling while they cool white ->
+ *     amber -> red -> soot (a third stay hull-grey chunks; the dish stays green);
+ *   - additive spark particles: a spherical spray, and a flat equatorial disc that reads as a ring;
+ *   - three additive shockwave rings: a wide tilted equatorial one, a later amber one, and a hot
+ *     camera-facing bubble.
+ */
 export class DeathStar {
     readonly group = new THREE.Group();
     private mesh?: THREE.InstancedMesh;
@@ -296,6 +360,82 @@ export class DeathStar {
     private dummy = new THREE.Object3D();
     private exploded = false;
     private size = 3;
+    private col = new THREE.Color();
+    private v = new THREE.Vector3();
+    private core: THREE.Mesh;
+    private rings: { mesh: THREE.Mesh; delay: number; grow: number; life: number }[] = [];
+    private sparks: THREE.Points;
+    /** Per spark: direction (3); speed, life, colour (0 hot, 1 amber, 2 red, 3 sector glow). */
+    private sDir = new Float32Array(SPARKS * 3);
+    private sProp = new Float32Array(SPARKS * 3);
+    private glow = new THREE.Color();
+
+    constructor() {
+        const additive = () =>
+            new THREE.MeshBasicMaterial({
+                toneMapped: false,
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+                fog: false,
+            });
+        // Faceted (low-poly), so the blast keeps the game's blocky look.
+        this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), additive());
+        (this.core.material as THREE.MeshBasicMaterial).color.setRGB(1.6, 1.3, 0.9);
+        this.core.visible = false;
+        this.group.add(this.core);
+
+        const ringGeo = new THREE.RingGeometry(0.86, 1, 64);
+        const tilt = -Math.PI / 2 + 0.42; // the equatorial plane, tipped toward the camera
+        const specs: [number, number, number, number, [number, number, number]][] = [
+            [0.04, 5.2, 1.0, tilt, [1.8, 2.4, 3.0]],
+            [0.16, 3.4, 0.9, tilt, [3.0, 1.5, 0.4]],
+            [0.0, 2.2, 0.55, 0, [3.0, 2.6, 1.8]],
+        ];
+        for (const [delay, grow, life, rx, c] of specs) {
+            const mesh = new THREE.Mesh(ringGeo, additive());
+            (mesh.material as THREE.MeshBasicMaterial).color.setRGB(c[0], c[1], c[2]);
+            mesh.rotation.x = rx;
+            mesh.visible = false;
+            this.rings.push({ mesh, delay, grow, life });
+            this.group.add(mesh);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3));
+        geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3));
+        this.sparks = new THREE.Points(
+            geo,
+            new THREE.PointsMaterial({
+                size: 2.6,
+                map: dotTexture(),
+                vertexColors: true,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                toneMapped: false,
+                fog: false,
+            })
+        );
+        this.sparks.frustumCulled = false;
+        this.sparks.visible = false;
+        const r = rng(4243);
+        const ringAxis = new THREE.Euler(tilt, 0, 0);
+        for (let i = 0; i < SPARKS; i++) {
+            const disc = i % 10 < 3; // 30% fly flat along the equator
+            const a = r() * Math.PI * 2;
+            if (disc) this.v.set(Math.cos(a), Math.sin(a), (r() - 0.5) * 0.06).applyEuler(ringAxis);
+            else {
+                const b = r() * 2 - 1,
+                    k = Math.sqrt(1 - b * b);
+                this.v.set(Math.cos(a) * k, b, Math.sin(a) * k);
+            }
+            this.sDir.set([this.v.x, this.v.y, this.v.z], i * 3);
+            this.sProp.set([disc ? 200 + r() * 90 : 40 + r() * 190, 0.5 + r() * 0.9, disc ? 3 : Math.floor(r() * 3)], i * 3);
+        }
+        this.group.add(this.sparks);
+    }
 
     setSector(s: Sector) {
         if (this.mesh) {
@@ -308,7 +448,9 @@ export class DeathStar {
         const r = rng(99);
         this.rnd = this.cubes.map(() => r());
         this.mesh = cubesMesh(this.cubes, this.size);
+        (this.mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K);
         this.group.add(this.mesh);
+        this.glow.copy(hdr(s.glow, 2.2));
         this.exploded = false;
     }
 
@@ -319,27 +461,100 @@ export class DeathStar {
         this.exploded = false;
     }
 
-    /** e: 0 (whole) .. 1+ (gone). Each cube flies outward from the centre, tumbling and shrinking. */
+    /** e: 0 (whole) .. ~1.7 (gone). */
     explode(e: number) {
         if (!this.mesh) return;
-        const d = this.dummy;
-        const v = new THREE.Vector3();
-        this.cubes.forEach((c, i) => {
-            const rn = this.rnd[i];
+        const d = this.dummy,
+            v = this.v,
+            col = this.col,
+            mesh = this.mesh;
+        const R = 22 * this.size;
+        // Full brightness once it blows: the blast should dominate the screen.
+        (mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K + (1 - DEATH_STAR_K) * smooth(0, 0.1, e));
+        for (let i = 0; i < this.cubes.length; i++) {
+            const c = this.cubes[i],
+                rn = this.rnd[i];
+            // Ignition spreads through the hull in a quick, staggered wave.
+            const ee = Math.max(0, e - rn * 0.22);
+            // Outward and slowing (1 - exp): debris spreads into a cloud rather than flying through
+            // the camera; the camera-ward component is damped for the same reason.
             v.set(c.x, c.y, c.z);
-            const dist = e * e * (18 + 70 * rn);
-            v.addScaledVector(v.clone().normalize(), dist).multiplyScalar(this.size);
+            const len = v.length() || 1;
+            const out = (14 + 46 * rn) * (1 - Math.exp(-2.4 * ee)) + ee * 4;
+            v.multiplyScalar((1 + out / len) * this.size);
+            if (v.z > 0) v.z *= 0.6;
             d.position.copy(v);
-            d.rotation.set(e * rn * 9, e * (1 - rn) * 7, e * rn * 5);
-            d.scale.setScalar(Math.max(0.001, 1 - e * (0.55 + 0.45 * rn)));
+            d.rotation.set(ee * rn * 9, ee * (1 - rn) * 7, ee * rn * 5);
+            d.scale.setScalar(Math.max(0.001, 1 - ee * (0.5 + 0.4 * rn)));
             d.updateMatrix();
-            this.mesh!.setMatrixAt(i, d.matrix);
-        });
-        this.mesh.instanceMatrix.needsUpdate = true;
+            mesh.setMatrixAt(i, d.matrix);
+            if (ee <= 0) mesh.setColorAt(i, c.c);
+            else {
+                const t = 1 - Math.min(1, ee / (0.55 + 0.6 * rn)); // life left
+                if (c.glow) col.copy(c.c).multiplyScalar(0.4 + t);
+                else if (rn > 0.66) col.copy(c.c).multiplyScalar(0.45 + t * 1.6); // hull-grey chunks
+                else ember(t, col);
+                mesh.setColorAt(i, col);
+            }
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+        const cm = this.core.material as THREE.MeshBasicMaterial;
+        this.core.visible = e > 0 && e < 0.8;
+        this.core.scale.setScalar(R * (0.3 + 0.75 * smooth(0, 0.4, e)));
+        this.core.rotation.set(e * 2, e * 3, 0);
+        cm.opacity = 0.85 * smooth(0, 0.04, e) * (1 - smooth(0.1, 0.6, e));
+
+        for (const r of this.rings) {
+            const t = (e - r.delay) / r.life;
+            r.mesh.visible = t > 0 && t < 1;
+            if (!r.mesh.visible) continue;
+            r.mesh.scale.setScalar(R * (0.6 + r.grow * (1 - (1 - t) * (1 - t))));
+            (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * (1 - t);
+        }
+
+        // Sparks decelerate (1 - exp) and fade over their own life.
+        this.sparks.visible = e > 0 && e < 1.7;
+        if (this.sparks.visible) {
+            const pos = this.sparks.geometry.attributes.position.array as Float32Array;
+            const cl = this.sparks.geometry.attributes.color.array as Float32Array;
+            const fly = 1 - Math.exp(-2.6 * e);
+            for (let i = 0; i < SPARKS; i++) {
+                const i3 = i * 3;
+                const rad = R * 0.5 + this.sProp[i3] * 1.4 * fly;
+                pos[i3] = this.sDir[i3] * rad;
+                pos[i3 + 1] = this.sDir[i3 + 1] * rad;
+                pos[i3 + 2] = this.sDir[i3 + 2] * rad;
+                const f = Math.max(0, 1 - e / this.sProp[i3 + 1]);
+                const kind = this.sProp[i3 + 2];
+                if (kind === 3) col.copy(this.glow).lerp(EMBER[0][1], f * 0.5);
+                else col.copy(EMBER[kind + 1][1]);
+                col.multiplyScalar(0.6 * f * f);
+                cl[i3] = col.r;
+                cl[i3 + 1] = col.g;
+                cl[i3 + 2] = col.b;
+            }
+            this.sparks.geometry.attributes.position.needsUpdate = true;
+            this.sparks.geometry.attributes.color.needsUpdate = true;
+        }
         this.exploded = e > 0;
     }
 
+    /** Parts that start hidden, so View.warmup() can compile their shaders before play. */
+    hiddenObjects(): THREE.Object3D[] {
+        return [this.core, this.sparks, ...this.rings.map((r) => r.mesh)];
+    }
+
     dispose() {
+        this.core.geometry.dispose();
+        (this.core.material as THREE.Material).dispose();
+        this.rings[0].mesh.geometry.dispose();
+        for (const r of this.rings) (r.mesh.material as THREE.Material).dispose();
+        this.sparks.geometry.dispose();
+        const sm = this.sparks.material as THREE.PointsMaterial;
+        sm.map?.dispose();
+        sm.dispose();
         if (!this.mesh) return;
         this.mesh.geometry.dispose();
         (this.mesh.material as THREE.Material).dispose();

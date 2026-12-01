@@ -22,7 +22,7 @@
  * Usage
  *   main.ts: const tier = detectTier(); new View(el, TIER_SETTINGS[tier]).
  *
- * See also: render/view.ts, main.ts; DESIGN.md "18. Quality tiers".
+ * See also: render/view.ts, main.ts; CONTRIBUTING.md "18. Quality tiers".
  */
 export type Tier = "high" | "mobile-high" | "mid" | "low";
 

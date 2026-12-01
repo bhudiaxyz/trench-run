@@ -10,6 +10,10 @@
  * Colours come from core/palette.ts (applyUiColors writes --bg, --ink, --dim, --accent, --air,
  * --danger); the values below are fallbacks so the splash is right before any JS runs.
  * --air is the shield colour.
+ *
+ * Type and chrome: Michroma (display) over News Cycle (body). Titles are hollow gold capitals with a
+ * glow; buttons and panels are square-cornered black glass edged in a thin gold rule, labels in
+ * wide-tracked capitals, hover fills gold with dark text.
  */
 :root {
     --bg: #04060f;
@@ -19,7 +23,12 @@
     --air: #6ad8ff;
     --danger: #ff4a4a;
     --go: #6aff9a;
-    --pixel: "Press Start 2P", ui-monospace, monospace;
+    /* Space-opera type: wide extended capitals for titles, buttons and the HUD; a News Gothic-style
+       face for reading text. Deliberately unlike Mayhem Miner's pixel font. */
+    --display: Michroma, "Eurostile", "Microgramma", system-ui, sans-serif;
+    --body: "News Cycle", "News Gothic MT", "Franklin Gothic Medium", system-ui, sans-serif;
+    --gold: #ffd25a;
+    --gold-deep: #b0801c;
     --strip: 0px;
     --side-l: 0px;
     --side-r: 0px;
@@ -37,10 +46,7 @@ body {
     overflow: hidden;
     background: var(--bg);
     color: var(--ink);
-    font:
-        15px/1.45 Inter,
-        system-ui,
-        sans-serif;
+    font: 16px/1.45 var(--body);
     -webkit-user-select: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
@@ -67,7 +73,7 @@ button:focus-visible {
     outline-offset: 2px;
 }
 kbd {
-    font: 10px var(--pixel);
+    font: 10px var(--display);
     color: var(--dim);
     border: 1px solid color-mix(in srgb, var(--dim) 40%, transparent);
     border-radius: 4px;
@@ -79,9 +85,11 @@ kbd {
     position: fixed;
     inset: 0 var(--side-r) var(--strip) var(--side-l);
     pointer-events: none;
-    font-family: var(--pixel);
-    font-size: clamp(8px, 1.4vw, 13px);
-    text-shadow: 0 2px 0 #000;
+    font-family: var(--display);
+    font-size: clamp(8px, 1.25vw, 12px);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-shadow: 0 0 6px #000, 0 1px 0 #000;
 }
 .h-top {
     position: absolute;
@@ -93,9 +101,9 @@ kbd {
     align-items: center;
     gap: 6px;
     padding: 7px 14px;
-    background: color-mix(in srgb, var(--bg) 68%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-    border-radius: 6px;
+    background: color-mix(in srgb, #000 62%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-width: 1px 0;
     white-space: nowrap;
 }
 #h-wave {
@@ -129,8 +137,8 @@ kbd {
     align-items: center;
     white-space: nowrap;
     padding: 7px 14px;
-    background: color-mix(in srgb, var(--bg) 68%, transparent);
-    border-radius: 6px;
+    background: color-mix(in srgb, #000 62%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .h-label {
     color: var(--dim);
@@ -366,6 +374,10 @@ kbd {
         width: max-content;
         max-width: 96vw;
     }
+    /* The score bar wraps to two rows here: lift the torpedo prompt clear of it. */
+    .h-aim {
+        bottom: calc(max(8px, var(--safe-b)) + 6.4em);
+    }
 }
 @media (pointer: coarse) and (orientation: landscape) {
     :root {
@@ -391,7 +403,7 @@ kbd {
 }
 
 /* ---- Splash and main menu -------------------------------------------------------------------- */
-/* Splash (#boot), after thrust-force's and Mayhem Miner's, in deep space: twinkling stars drift past
+/* Splash (#boot) in deep space: twinkling stars drift past
  * a glowing vector-grid trench floor; an emblem of the Death Star with its superlaser dish, an
  * X-wing wireframe circling it and torpedoes streaking by; the title, a rule, the tagline; then the
  * TARGETING gauge, which fills with the real boot steps (main.ts) while the tip line names each one.
@@ -550,26 +562,28 @@ body.playing #boot {
     animation-delay: 1.6s;
 }
 .ls-title {
-    font: clamp(26px, 6vmin, 52px) / 1.1 var(--pixel);
+    font: clamp(30px, 7.5vmin, 66px) / 1.05 var(--display);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
     margin: 14px 0 6px;
-    color: var(--accent);
-    text-shadow:
-        0 4px 0 #7a4a10,
-        0 0 24px color-mix(in srgb, var(--accent) 50%, transparent);
+    color: transparent;
+    -webkit-text-stroke: clamp(1.5px, 0.3vmin, 2.5px) var(--gold);
+    text-shadow: 0 0 22px color-mix(in srgb, var(--gold) 45%, transparent);
 }
 .ls-title span {
-    color: var(--air);
-    margin-left: 0.4em;
-    text-shadow:
-        0 4px 0 #1f4a7a,
-        0 0 24px color-mix(in srgb, var(--air) 50%, transparent);
+    display: block;
+    font-size: 0.62em;
+    letter-spacing: 0.62em;
+    margin: 0.2em 0 0 0.62em; /* tracking adds space after the last letter; balance it */
+    color: var(--gold);
+    -webkit-text-stroke: 0;
 }
 .ls-rule {
     position: relative;
     width: min(360px, 64vw);
     height: 2px;
     margin: 20px auto 14px;
-    background: linear-gradient(90deg, transparent, #b07a20 20%, var(--accent) 50%, #b07a20 80%, transparent);
+    background: linear-gradient(90deg, transparent, var(--gold-deep) 20%, var(--gold) 50%, var(--gold-deep) 80%, transparent);
 }
 .ls-rule::after {
     content: "";
@@ -578,13 +592,16 @@ body.playing #boot {
     top: 50%;
     width: 9px;
     height: 9px;
-    background: var(--air);
-    box-shadow: 0 0 10px var(--air);
+    background: var(--gold);
+    box-shadow: 0 0 10px var(--gold);
     transform: translate(-50%, -50%) rotate(45deg);
 }
 .ls-sub {
-    color: var(--dim);
+    color: color-mix(in srgb, var(--gold) 80%, var(--ink));
     margin: 8px 0 16px;
+    font-size: 1.05em;
+    letter-spacing: 0.04em;
+    transform: perspective(320px) rotateX(16deg);
 }
 .ls-sub.error {
     color: #ffb4a8;
@@ -596,7 +613,9 @@ body.playing #boot {
     align-items: center;
     justify-content: center;
     margin: 30px auto 14px;
-    font: 10px var(--pixel);
+    font: 9px var(--display);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
     color: var(--dim);
 }
 .ls-gauge {
@@ -616,7 +635,9 @@ body.playing #boot {
 }
 .ls-tip,
 .ls-best {
-    font: 10px var(--pixel);
+    font: 9px var(--display);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
     color: var(--dim);
 }
 .ls-tip {
@@ -688,13 +709,16 @@ body.playing #boot {
     display: flex;
 }
 .menu-btn {
-    min-width: 260px;
+    min-width: 270px;
     min-height: 44px;
     padding: 10px 18px;
-    border-radius: 8px;
-    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-    background: color-mix(in srgb, var(--bg) 70%, transparent);
-    font: 12px var(--pixel);
+    border-radius: 0;
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+    border-width: 1px 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, #000 70%, transparent) 12% 88%, transparent);
+    font: 11px var(--display);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
     display: flex;
     justify-content: space-between;
     gap: 16px;
@@ -702,11 +726,18 @@ body.playing #boot {
 }
 .menu-btn small {
     color: var(--dim);
-    font-size: 9px;
+    font: 13px var(--body);
+    letter-spacing: 0.02em;
+    text-transform: none;
 }
 .menu-btn:hover:not([disabled]),
 .menu-btn:focus-visible {
-    background: color-mix(in srgb, var(--accent) 20%, var(--bg));
+    background: var(--gold);
+    color: #0a0a0a;
+}
+.menu-btn:hover:not([disabled]) small,
+.menu-btn:focus-visible small {
+    color: #2a2208;
 }
 .menu-btn[disabled] {
     opacity: 0.4;
@@ -754,19 +785,26 @@ body.playing #boot {
 .panel {
     width: min(520px, 100%);
     padding: 22px;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--bg) 90%, #14264a);
-    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-    box-shadow: 0 20px 60px #000a;
+    border-radius: 0;
+    background: color-mix(in srgb, #000 88%, var(--bg));
+    border: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
+    box-shadow:
+        inset 0 0 0 4px color-mix(in srgb, #000 88%, var(--bg)),
+        inset 0 0 0 5px color-mix(in srgb, var(--gold) 18%, transparent),
+        0 20px 60px #000c;
 }
 .panel h2 {
-    font: 16px var(--pixel);
+    font: 17px var(--display);
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
     color: var(--accent);
     margin: 0 0 14px;
     text-align: center;
 }
 .panel h3 {
-    font: 10px var(--pixel);
+    font: 9px var(--display);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
     color: var(--dim);
     margin: 18px 0 8px;
 }
@@ -786,16 +824,21 @@ body.playing #boot {
     align-items: center;
     min-height: 44px;
     padding: 8px 14px;
-    border-radius: 8px;
-    border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
-    background: color-mix(in srgb, var(--ink) 5%, transparent);
+    border-radius: 0;
+    border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+    font: 11px var(--display);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
 }
 .panel nav button.primary {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border-color: var(--gold);
+    background: color-mix(in srgb, var(--gold) 16%, transparent);
 }
-.panel nav button:hover {
-    background: color-mix(in srgb, var(--accent) 25%, transparent);
+.panel nav button:hover,
+.panel nav button:focus-visible {
+    background: var(--gold);
+    color: #0a0a0a;
 }
 #pause[data-kind="over"] .controls {
     display: none;
@@ -808,7 +851,7 @@ dl.bindings {
     font-size: 13px;
 }
 dl.bindings dt {
-    font: 10px var(--pixel);
+    font: 10px var(--display);
     color: var(--accent);
     padding-top: 3px;
 }
@@ -828,7 +871,7 @@ dl.bindings dd {
 }
 /* How to play: Who's down here (animated previews from render/preview.ts). */
 .cr-title {
-    font: 11px var(--pixel);
+    font: 11px var(--display);
     color: var(--accent);
     margin: 4px 0 10px;
 }
@@ -865,7 +908,7 @@ dl.bindings dd {
 .cr-count {
     display: block;
     margin-top: 4px;
-    font: 9px var(--pixel);
+    font: 9px var(--display);
     color: var(--dim);
 }
 /* Narrow screens: preview and buttons on one row, the text below. */
@@ -906,7 +949,7 @@ dl.bindings dd {
 .ht-step {
     min-width: 13em;
     text-align: center;
-    font: 10px var(--pixel);
+    font: 10px var(--display);
     color: var(--dim);
 }
 .wave-grid {
@@ -920,12 +963,12 @@ dl.bindings dd {
     text-align: left;
     padding: 10px;
     min-height: 44px;
-    border-radius: 8px;
+    border-radius: 0;
     border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
     background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .wave-grid b {
-    font: 11px var(--pixel);
+    font: 11px var(--display);
     color: var(--accent);
     margin-right: 8px;
 }
@@ -956,9 +999,9 @@ dl.bindings dd {
         opacity 0.35s,
         transform 0.35s;
     padding: 14px 26px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--bg) 78%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, #000 72%, transparent) 15% 85%, transparent);
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+    border-width: 1px 0;
     max-width: 92vw;
 }
 #intro.show {
@@ -966,19 +1009,25 @@ dl.bindings dd {
     transform: translate(-50%, 0);
 }
 #intro-num {
-    font: 9px var(--pixel);
+    font: 9px var(--display);
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
     color: var(--dim);
     margin: 0;
 }
 #intro-name {
-    font: clamp(14px, 3vmin, 22px) / 1.3 var(--pixel);
-    color: var(--accent);
+    font: clamp(16px, 3.6vmin, 28px) / 1.25 var(--display);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: transparent;
+    -webkit-text-stroke: 1.2px var(--gold);
+    text-shadow: 0 0 14px color-mix(in srgb, var(--gold) 40%, transparent);
     margin: 10px 0;
 }
 #intro-facts {
     margin: 0;
     color: var(--dim);
-    font-size: 13px;
+    font-size: 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {

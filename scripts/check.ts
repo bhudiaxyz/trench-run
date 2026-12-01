@@ -86,6 +86,7 @@ ok(a.g.n === 1, "wave 1 completed");
 ok(!a.seen.includes("surface"), "wave 1 skips the surface");
 ok(a.seen.includes("approach") && a.seen.includes("trench") && a.seen.includes("boom"), "wave 1: approach, trench, boom");
 ok((a.events.port ?? 0) === 1, "the exhaust port was hit once");
+ok((a.events.clear ?? 0) === 1, "one wave-complete pause after the Death Star goes");
 ok(a.g.shields <= MAX_SHIELDS, "shields capped at six");
 ok(a.maxEnts < 120, `entity count bounded (${a.maxEnts})`);
 

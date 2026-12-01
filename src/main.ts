@@ -27,11 +27,11 @@
  *   - window.__game exposes the live Game read-only for browser smoke tests.
  *
  * See also: core/game.ts, render/view.ts, ui/menu.ts, ui/hud.ts, player/input.ts, fx/audio.ts;
- * DESIGN.md "3. Architecture" and "17. UI, menus and progress".
+ * CONTRIBUTING.md "3. Architecture" and "17. UI, menus and progress".
  */
 import "./styles.css";
 import { autopilot } from "./core/bot";
-import { Game, type GameEvent, type EventData, type Stage } from "./core/game";
+import { BOOM_HOLD, Game, type GameEvent, type EventData, type Stage } from "./core/game";
 import { applyUiColors } from "./core/palette";
 import { markHelpSeen, record, save, setOption } from "./core/save";
 import {
@@ -286,7 +286,8 @@ function onEvent(e: GameEvent, d: EventData) {
         navigator.vibrate?.([60, 40, 120]);
     } else if (e === "force") {
         message(`You used the Force +${d.value}`, 2800);
-    } else if (e === "shield") message(g.shields >= 6 ? "Shields full" : "Bonus shield");
+    } else if (e === "clear") message(`Wave ${g.n + 1} complete +${d.value}`, BOOM_HOLD * 1000);
+    else if (e === "shield") message(g.shields >= 6 ? "Shields full" : "Bonus shield");
     else if (e === "miss") {
         message(d.value ? "You flew past the port" : "Torpedo hit the wall");
         flash("hit");

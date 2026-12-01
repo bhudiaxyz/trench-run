@@ -17,7 +17,7 @@
  *   - The shield pips blink when only one is left, and read "no shields" at zero: the next hit ends the run.
  *   - The torpedo touch button lights up on a lock.
  *
- * See also: main.ts, index.html (#hud), styles.css; DESIGN.md "17. UI, menus and progress".
+ * See also: main.ts, index.html (#hud), styles.css; CONTRIBUTING.md "17. UI, menus and progress".
  */
 import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Game, type Stage } from "../core/game";
 

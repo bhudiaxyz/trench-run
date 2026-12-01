@@ -10,7 +10,7 @@
  *   - waveName(n): an adjective and a deep-space noun from the seeded stream, stable per wave.
  *   - approachMessage(n): the voxel text lines for wave n (n is 0-based, so wave 1 is odd).
  *
- * See also: core/game.ts, render/backdrop.ts (voxel text); DESIGN.md "7. Procedural waves".
+ * See also: core/game.ts, render/backdrop.ts (voxel text); CONTRIBUTING.md "7. Procedural waves".
  */
 import { rng } from "./random";
 

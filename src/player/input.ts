@@ -19,7 +19,7 @@
  *   - Mapped keys preventDefault, so Space and the arrows never scroll the page or press a focused button.
  *   - The stick is analog, with a small dead zone: a nudge is a nudge. Keys and pad d-pad are full speed.
  *
- * See also: core/physics.ts (Input), main.ts (pause / menu keys), index.html (#touch); DESIGN.md "9. Input".
+ * See also: core/physics.ts (Input), main.ts (pause / menu keys), index.html (#touch); CONTRIBUTING.md "9. Input".
  */
 import nipplejs from "nipplejs";
 import type { Input } from "../core/physics";

@@ -17,7 +17,7 @@
  * Highlights
  *   - Pure: no DOM, no three.js, so it runs headless under Node.
  *
- * See also: core/game.ts, world/waves.ts, render/view.ts; DESIGN.md "5. Flight".
+ * See also: core/game.ts, world/waves.ts, render/view.ts; CONTRIBUTING.md "5. Flight".
  */
 export const TICK = 1 / 40;
 

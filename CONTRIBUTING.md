@@ -15,6 +15,8 @@ browser, with no Lucasfilm assets.
   builds everything from voxel cubes with HDR neon glow and bloom, a procedural nebula sky, a
   voxel planet and Death Star, voxel explosions, a chase camera with banking, and a collision
   warning that glows red on whatever is on your line.
+- **Play first.** The backdrop is subdued (a dim nebula, a dimmed Death Star) and far objects fade
+  into a dark distance, so the eye stays on the play plane.
 - **Phone first.** Desktop, tablet and especially phones: an analog touch stick, fire and torpedo
   buttons, a layout that leaves the thumbs off the action, and a quality governor.
 - **Reuse.** As much of Mayhem Miner (voxel rigs, palette and seeded generation, splash, menu, input,
@@ -29,7 +31,7 @@ browser, with no Lucasfilm assets.
 | **Surface.** Omitted in wave 1. Wave 2: artillery bunkers. Wave 3 on: laser towers that rise. Bonus for destroying every turret. | Stage `surface`, as described, and a 10,000-point bonus for destroying every turret. Lasers dive to the ground so ground targets are hittable from any height. |
 | **Trench.** Obstacles from wave 2, more later. Fire a proton torpedo at the exhaust port. A hit destroys the Death Star and awards a bonus shield (max six). A miss loses a shield and the trench is flown again. "Use the Force": hit without having fired. | Stage `trench`: catwalks from wave 2, wall guns from 3, gates from 4, pillars from 6, seeker mines from 8. Torpedo lock brackets. Hit: bonus shield, 25,000 points, and 10,000 more for the Force. Miss: stage `miss`, a shield lost, trench restarts. |
 | **Six shields.** A hit with none left ends the game. | The same. Pips in the HUD; a hit at zero ends the run. |
-| **Repeat, harder.** | `difficulty(n)` climbs in bands of five waves (section 7). |
+| **Repeat, harder.** | Stage `boom`: the Death Star explodes (`BOOM_SECONDS`), then a `BOOM_HOLD` pause on "Wave N complete" (the `clear` event, the wave bonus) before the next wave. `difficulty(n)` climbs in bands of five waves (section 7). |
 
 ## 3. Architecture
 
@@ -65,7 +67,7 @@ by `game.alpha`, so play is identical on any refresh rate.
 | --- | --- |
 | Mayhem Miner | `voxelFaces` and `part()` (voxel mesher and joint rigs), the Pip rig, seeded generation (`n * 7919 + 1337`, generate-and-test with a solver), difficulty bands, `generatedTheme` hue stepping, splash, menu, sheets, carousels, pause, intro card, HUD style, tiers and the Governor, HDR composer and bloom, effects approach, chiptune synth, input split (keys, nipplejs, pads), preview turntables, smoke test, workflow. |
 | voxel-planet | The Milky Way and nebula fBm GLSL (now pixelated and posterised), Solar System palettes (the twelve sectors), `Noise3`, voxel planet shells, the idea of one sky per world. |
-| thrust-force | Project layout, tier detection, menu and splash patterns, the `check` script style. |
+| thrust-force | Project layout, tier detection, menu and splash patterns, the `check` script style, and the layered explosion (ember-ramp cubes, additive spark particles, additive shockwave rings) blended into the Death Star's finale. |
 | KR48VR/deathstar-trench-run | Obstacles that glow red on a collision course, a ticking proximity warning, and the "use the Force" finale. |
 | PhiloLabs/fable51-worlds | The ambition: procedural spacecraft, station geometry, stars, lasers and explosions, all generated. |
 
@@ -107,7 +109,8 @@ See `core/game.ts` for the full header. Highlights: six shields, 1.5 s of grace 
 are spent on hit and stopped by bars, gates and pillars; fireballs are shootable (33 points); the
 torpedo magnetises toward the port if you fired lined up, and hits within `PORT_TOL`; a missed
 torpedo or flying past the port costs a shield and restarts the trench; a hit at zero shields
-starts a 2.4 s death pause, then game over. Scoring: TIE 1000, interceptor 1500, bomber 2000, Dark Lord
+starts a 2.4 s death pause, then game over. A port hit starts `boom`: 5.6 s of explosion, then the
+`clear` event (wave bonus, "Wave N complete") and a 2.4 s pause before the next wave. Scoring: TIE 1000, interceptor 1500, bomber 2000, Dark Lord
 5000, bunker 250, tower 500, wall gun 200, mine 150, port 25,000, Force 10,000, all turrets 10,000,
 wave clear 2500.
 
@@ -129,6 +132,16 @@ Fog (dark, sector-tinted) hides spawn and loop points. Entities: models are pool
 disposed; fireballs and lasers are single instanced meshes. The camera banks into turns and shakes on
 hits and blasts. The Governor steps quality down at runtime (resolution, bloom, dust).
 
+**Distance fade.** The fog is near-black (the sector's ground tint x 0.12) from `FADE_NEAR` (18) to
+`FADE_FAR` (210): an enemy at the spawn distance shows at about a quarter of its brightness and
+brightens as it closes. The sky, planet and Death Star opt out of fog.
+
+**Centring.** The chase camera looks straight down -z with a fixed small downward tilt, and follows the
+ship across only by `FOLLOW_X` (0.35), so the level's centre line (the trench's vanishing point) stays in
+the middle of the view. On tall screens `reframe()` pulls the camera back (and up, with the same tilt)
+so the whole flight box fits; on touch screens the view sits above the control strip (portrait) or
+between mirrored gutters (landscape), so it is centred in both.
+
 ## 11. Palette and sectors
 
 Twelve hand-picked sectors from voxel-planet's Solar System (Jupiter first, then Saturn, Mars, Neptune,
@@ -149,10 +162,31 @@ fireball, and the catwalk, gate, pillar and exhaust port.
 ## 13. Backdrop
 
 `SpaceSky`: a camera-following sphere with the fBm nebula and Milky Way shader, sampled on a coarse
-direction grid and posterised, so every patch and star is a chunky pixel. `VoxelPlanet` and `DeathStar` are
-instanced cube shells (unlit, sun term baked in); the Death Star has a carved superlaser dish, a sunk
-equatorial trench, panel lines and glow lines, and explodes cube by cube. `VoxelText` spells the approach
-message in 5x7 glowing letters. `DustField` streaks rush at the camera, longer the faster you go.
+direction grid and posterised, so every patch and star is a chunky pixel. The nebula is drawn at
+`NEBULA_K` (0.35 in linear light, about half as bright on screen); stars are not dimmed. `VoxelPlanet`
+and `DeathStar` are instanced cube shells (unlit, sun term baked in). The planet has latitude bands and
+thresholded-noise storm spots. The Death Star has a carved superlaser dish, a sunk equatorial trench,
+city-block plating (4-voxel cells of their own shade), panel lines, glow lines and scattered lit
+windows, and is drawn at `DEATH_STAR_K` (0.75) while whole.
+
+**The explosion.** `DeathStar.explode(e)` is stateless in `e` (0 whole to about 1.7 gone; the view maps
+the `boom` clock onto it, covering the explosion and the pause). It blends the original cube-by-cube
+burst with thrust-force's layered explosion:
+
+- a faceted (icosahedron) white-hot core that swells out of the station and burns out;
+- hull cubes that ignite in a staggered wave, fly outward on a decelerating curve (damped toward the
+  camera so nothing flies through it), tumble and shrink, cooling white, amber, red, soot through an
+  ember ramp; a third stay hull-grey chunks and the dish stays green;
+- 1,400 additive spark particles: a spherical spray, and 30% in a flat equatorial disc that reads as a
+  ring of matter;
+- three additive shockwave rings: a wide one in the tilted equatorial plane, a later amber one, and a
+  hot camera-facing bubble.
+
+The hull returns to full brightness as it blows. Hidden parts are shown during `View.warmup()` so
+their shaders compile before play.
+
+`VoxelText` spells the approach message in 5x7 glowing letters. `DustField` streaks rush at the camera,
+longer the faster you go.
 
 ## 14. Terrain
 
@@ -161,10 +195,17 @@ cost never grows with distance. Material clipping planes are in world space: the
 that slides in during the approach and the trench entrance beyond which it gives way; the trench walls
 exist only beyond the entrance, so you dive into the trench seamlessly.
 
+**Procedural detail.** Each field has a second instanced layer of greebles from `hash()`: on the surface,
+vents, pipes, stacks with caps and flush hatches (kept under 1.5 high so they never read as something to
+dodge); in the trench, conduit runs along the tiers, vent boxes, service hatches and rib frames every
+sixth row (standing under 0.3 proud of the wall face, so nothing reaches into the flight box). Panels
+are tinted in plating patterns: 2x2 plates of alternating tone, darker seam rows, then noise.
+
 ## 15. Effects
 
 `fx/effects.ts`: one instanced cube pool for debris and sparks, one for shockwave rings, and a single
-point light kept at zero intensity until a blast, so lights never change the shader programs.
+point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
+Star's finale has its own layered effect (section 13).
 
 ## 16. Audio
 
@@ -175,7 +216,15 @@ shields run low. Nothing is a copy of any film theme.
 ## 17. UI, menus and progress
 
 Splash with a loading gauge that fills with real boot steps, becoming the main menu over a live attract
-mode flown by the autopilot (dogfight, surface, trench in turn). Continue, New game, Wave select,
+mode flown by the autopilot (dogfight, surface, trench in turn).
+
+**Style.** Space-opera chrome, distinct from Mayhem Miner's pixel look: Michroma (wide extended capitals)
+for titles, buttons and the HUD; News Cycle (a News Gothic revival) for reading text. The title is hollow
+gold capitals with a glow over a gold rule, the tagline is tilted back slightly like a text crawl, and
+buttons, panels and the wave card are square black glass edged in thin gold rules, with wide-tracked
+uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
+
+ Continue, New game, Wave select,
 How to play (mission, controls, obstacle and craft carousels with animated previews), Options (auto-fire,
 camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options) lives in
 `localStorage` under `tr-save`.
@@ -187,8 +236,8 @@ Governor that steps resolution, bloom and dust down if frames stay slow.
 
 ## 19. Checks and tooling
 
-- `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield and
-  miss rules). No browser needed.
+- `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield,
+  miss and wave-complete rules). No browser needed.
 - `npm run typecheck`, `npm run build`.
 - `python scripts/smoke.py`: browser smoke test on desktop and two phone layouts (Playwright), with a
   screenshot of every stage.

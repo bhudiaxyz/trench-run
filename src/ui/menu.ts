@@ -24,7 +24,7 @@
  *     moves into each dialog.
  *   - Names and labels go in through textContent or an escaper; nothing is injected raw.
  *
- * See also: main.ts (flow), index.html, styles.css; DESIGN.md "17. UI, menus and progress".
+ * See also: main.ts (flow), index.html, styles.css; CONTRIBUTING.md "17. UI, menus and progress".
  */
 import { bandName } from "../core/difficulty";
 import { sectorFor } from "../core/palette";

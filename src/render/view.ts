@@ -22,12 +22,16 @@
  *
  * Highlights
  *   - Obstacles on a collision course glow red and pulse (an idea from KR48VR/deathstar-trench-run).
+ *   - Distance fade: a near-black fog (FADE_NEAR..FADE_FAR), so the far play field is dim and
+ *     brightens as it closes in. The sky, planet and Death Star opt out of fog.
+ *   - The chase camera looks straight down -z and follows the ship across only by FOLLOW_X, so the
+ *     level (the trench's vanishing point) stays centred in portrait and landscape.
  *   - Models are pooled by kind; per-obstacle models (gates, catwalks, pillars, the port) are built
  *     when first seen and disposed when gone.
  *   - Render interpolation: every entity keeps its previous tick position; the view blends by game.alpha.
  *
  * See also: render/models.ts, render/backdrop.ts, render/terrain.ts, fx/effects.ts, core/game.ts;
- * DESIGN.md "10. Rendering".
+ * CONTRIBUTING.md "10. Rendering".
  */
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -59,6 +63,12 @@ const BLOOM_STRENGTH = 0.85;
 const FOV = 58;
 const SHIP_SCALE = 0.8;
 const MAX_SHOTS = 64;
+/** Fog range: full brightness nearer than FADE_NEAR, about a quarter at the spawn distance (~160). */
+const FADE_NEAR = 18;
+const FADE_FAR = 210;
+/** How far the chase camera follows the ship across. Low keeps the level centred; reframe() sizes the
+ *  view so a ship at the edge of the flight box (x = 9) still fits: 9 * (1 - FOLLOW_X) + 1.2 <= 7.4 (needHalfW). */
+const FOLLOW_X = 0.35;
 
 /** Display scale per model kind (the models are authored small; hitboxes are in world units). */
 const SCALE: Partial<Record<EntKind, [number, number, number]>> = {
@@ -179,7 +189,8 @@ export class View {
         });
         el.addEventListener("webglcontextrestored", () => (this.lost = false));
 
-        this.scene.fog = new THREE.Fog(0x05070f, 40, 190);
+        // Distance fade: a near-black fog, so the far play field is dim and brightens as it closes in.
+        this.scene.fog = new THREE.Fog(0x05070f, FADE_NEAR, FADE_FAR);
         this.sun.position.set(-6, 10, 8);
         this.scene.add(this.hemi, this.sun, this.sky.mesh, this.planet.group, this.deathStar.group, this.text.group);
 
@@ -304,7 +315,11 @@ export class View {
 
     /** Compile every shader in the scene, and render once through the composer, before play. */
     async warmup() {
+        // compile() skips invisible objects; show the explosion's parts for the pass.
+        const hidden = this.deathStar.hiddenObjects();
+        for (const o of hidden) o.visible = true;
         await this.renderer.compileAsync(this.scene, this.camera);
+        for (const o of hidden) o.visible = false;
         this.composer.render();
         this.effects.clear();
     }
@@ -333,7 +348,7 @@ export class View {
         this.hemi.color.setHex(s.sky);
         this.hemi.groundColor.setHex(s.ground);
         this.sun.color.setHex(s.sun);
-        (this.scene.fog as THREE.Fog).color.setHex(s.ground).multiplyScalar(0.45);
+        (this.scene.fog as THREE.Fog).color.setHex(s.ground).multiplyScalar(0.12);
         this.dust.setColor(s.star);
         // Far scenery: a planet off to one side, the Death Star on the other.
         this.planet.group.position.set(190, 70, -560);
@@ -612,7 +627,10 @@ export class View {
             dsVisible = true;
             this.boomClock += dt;
             ds.position.set(-20, 38, -170);
-            this.deathStar.explode(clamp(this.boomClock / (BOOM_SECONDS * 0.85), 0, 1.2));
+            const e = clamp(this.boomClock / (BOOM_SECONDS * 0.85), 0, 1.75);
+            this.deathStar.explode(e);
+            // A rumble that outlasts the flash while the shockwave rings pass.
+            if (e < 0.6) this.shake = Math.max(this.shake, 0.5 * (1 - e / 0.6));
         }
         ds.visible = dsVisible;
         this.deathStar.group.rotation.y = 0;
@@ -658,9 +676,12 @@ export class View {
             tp.set(sx, sy + 0.55, 1.4);
             tl.set(sx, sy + 0.3, -40);
         } else {
+            // The camera looks straight down -z (no yaw, a fixed downward tilt), so the level's centre
+            // line, the trench's vanishing point, stays in the middle of the view in either
+            // orientation. A tall screen pulls the camera back and up but keeps the same tilt.
             const d = this.camDist;
-            tp.set(sx * 0.55, 4.3 + (sy - 4) * 0.5 + (d - 9.5) * 0.12, d);
-            tl.set(sx * 0.4, 3.4 + (sy - 4) * 0.45, -32);
+            tp.set(sx * FOLLOW_X, 4.3 + (sy - 4) * 0.5 + (d - 9.5) * 0.12, d);
+            tl.set(tp.x, tp.y - 0.9 - (sy - 4) * 0.05, d - 41.5);
         }
         const k = this.cockpit ? 1 : blend(dt || 0.016, 10);
         this.camPos.lerp(tp, k);

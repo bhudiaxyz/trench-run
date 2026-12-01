@@ -24,7 +24,7 @@
  *   - Before unlock() every call is a silent no-op (browsers block audio until a gesture).
  *   - Timing uses the audio clock, so the beat stays steady when frames hitch.
  *
- * See also: main.ts (event routing), core/game.ts (GameEvent); DESIGN.md "16. Audio".
+ * See also: main.ts (event routing), core/game.ts (GameEvent); CONTRIBUTING.md "16. Audio".
  */
 export type MusicMode = "menu" | "space" | "surface" | "trench";
 
@@ -47,6 +47,7 @@ export const sfx = {
     miss: () => [494, 392, 311, 233].forEach((f, i) => tone(f, 0.25, "sawtooth", 0.07, f * 0.9, now() + i * 0.14)),
     force: () => [1046, 1318, 1568, 2093, 2637].forEach((f, i) => tone(f, 0.25, "sine", 0.07, f, now() + i * 0.08)),
     bonus: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.1, "square", 0.05, f, now() + i * 0.07)),
+    clear: () => [523, 784, 659, 1046].forEach((f, i) => tone(f, 0.4, "triangle", 0.08, f, now() + i * 0.16)),
     die: () => (noise(1.2, 0.3, 4000), tone(660, 1.2, "sawtooth", 0.1, 40)),
     over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.45, "triangle", 0.12, f, now() + i * 0.32)),
     warn: () => tone(2000, 0.03, "square", 0.025),

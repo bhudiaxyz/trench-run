@@ -19,6 +19,8 @@
  *               is flown again. Hitting the port without having fired lasers is "using the Force".
  *   You start with six shields. Each collision or fireball loses one; a hit with none left ends the
  *   game. Obstacles join the trench as waves go on (catwalks, gates, pillars, wall guns, mines).
+ *     boom      The Death Star explodes (BOOM_SECONDS), then a BOOM_HOLD pause: the "clear" event
+ *               awards the wave bonus, and the next wave starts when the pause ends.
  *
  * Operations
  *   - new Game(n, { demo?, god?, stage? }): wave n (0-based). demo is the title-screen attract mode
@@ -32,7 +34,7 @@
  *     negative z. Every entity keeps its previous tick position (px, py, pz) for render interpolation.
  *   - Gameplay randomness comes from a seeded generator, so a wave plays out the same in tests.
  *
- * See also: core/physics.ts, world/waves.ts, core/bot.ts, render/view.ts; DESIGN.md "8. Game rules".
+ * See also: core/physics.ts, world/waves.ts, core/bot.ts, render/view.ts; CONTRIBUTING.md "8. Game rules".
  */
 import { sectorFor, type Sector } from "./palette";
 import { BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
@@ -70,6 +72,7 @@ export type GameEvent =
     | "miss"
     | "force"
     | "bonus"
+    | "clear"
     | "die"
     | "over";
 
@@ -127,6 +130,8 @@ export const MAX_SHIELDS = 6;
 export const START_SHIELDS = 6;
 export const APPROACH_SECONDS = 5.2;
 export const BOOM_SECONDS = 5.6;
+/** A quiet beat after the Death Star has gone (the "clear" event, the wave bonus) before the next wave. */
+export const BOOM_HOLD = 2.4;
 export const MISS_SECONDS = 2.2;
 export const DEAD_PAUSE = 2.4;
 export const TRENCH_ENTRY = 125;
@@ -227,6 +232,8 @@ export class Game {
     private missT = 0;
     private fireHeld = false;
     private lastLock = false;
+    /** The wave-complete pause has begun (boom stage). */
+    private cleared = false;
 
     constructor(n = 0, opts: GameOpts = {}) {
         this.demo = !!opts.demo;
@@ -259,6 +266,7 @@ export class Game {
     private setStage(s: Stage, silent = false) {
         this.stage = s;
         this.stageT = 0;
+        this.cleared = false;
         this.stageDist = 0;
         // Fireballs do not follow you from one stage to the next.
         this.ents = this.ents.filter((e) => e.kind !== "fireball" && !isEnemy(e.kind));
@@ -515,10 +523,13 @@ export class Game {
                 this.setStage("trench");
             }
         } else if (this.stage === "boom") {
-            if (this.stageT >= BOOM_SECONDS) {
+            // The explosion plays out, then a short pause on "wave complete" before the next wave.
+            if (this.stageT >= BOOM_SECONDS && !this.cleared) {
+                this.cleared = true;
                 this.addScore(POINTS.wave);
-                this.load(this.n + 1, "space");
+                this.emit("clear", this.ship.x, this.ship.y, 0, { value: POINTS.wave });
             }
+            if (this.stageT >= BOOM_SECONDS + BOOM_HOLD) this.load(this.n + 1, "space");
         }
     }
 

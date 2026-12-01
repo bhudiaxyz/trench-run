@@ -14,7 +14,7 @@
  *   - bandName(n): the band's rank, "Recruit" … "Mayhem".
  *   - Feature gates (FIRST_*): the wave a new enemy or obstacle first appears, so each is met alone.
  *
- * See also: world/waves.ts (uses every knob), core/game.ts; DESIGN.md "7. Procedural waves".
+ * See also: world/waves.ts (uses every knob), core/game.ts; CONTRIBUTING.md "7. Procedural waves".
  */
 export const BAND = 5;
 export const MAX_DIFFICULTY_AT = 50;

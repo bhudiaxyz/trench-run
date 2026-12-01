@@ -27,7 +27,7 @@
  *   roll banks the craft, pitch tilts it, open is "S-foils open" for the X-wing and "risen" for towers
  *   and bunkers, thrust drives engine flames, aux is yaw (turret heads) or recoil, flash lights a hit.
  *
- * See also: render/view.ts, render/preview.ts; DESIGN.md "12. Voxel models".
+ * See also: render/view.ts, render/preview.ts; CONTRIBUTING.md "12. Voxel models".
  */
 import * as THREE from "three";
 import { COLORS } from "../core/palette";

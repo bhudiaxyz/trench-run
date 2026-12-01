@@ -22,7 +22,7 @@
  *     trench obstacles growing in number and kind (see core/difficulty.ts FIRST_*).
  *   - Pure: no DOM, no three.js. scripts/check.ts validates waves 1..120.
  *
- * See also: core/difficulty.ts, core/game.ts, core/physics.ts; DESIGN.md "7. Procedural waves".
+ * See also: core/difficulty.ts, core/game.ts, core/physics.ts; CONTRIBUTING.md "7. Procedural waves".
  */
 import {
     difficulty,

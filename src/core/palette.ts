@@ -20,7 +20,7 @@
  *     hdr(hex, k), the neon multiplier, lives in render/voxel.ts.
  *   - The backdrop stays dim and the play plane bright: glow colours are HDR, the nebula is not.
  *
- * See also: render/backdrop.ts, render/terrain.ts, render/view.ts; DESIGN.md "11. Palette and sectors".
+ * See also: render/backdrop.ts, render/terrain.ts, render/view.ts; CONTRIBUTING.md "11. Palette and sectors".
  */
 import { rng } from "./random";
 
