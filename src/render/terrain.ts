@@ -14,7 +14,8 @@
  *   - TrenchField: two stepped walls and a floor with glow strips, clipped to the far side of the
  *     entrance (entryZ), so the walls close in around the ship as it dives into the trench.
  *   - Greebles: both fields carry a second instanced layer of small hull detail (surface: vents,
- *     pipes and stacks on top of the panels; trench: conduits, vent boxes and rib frames on the wall
+ *     pipes, stacks, fins and sensor blocks on top of the panels, with tall superstructures, masts and
+ *     dishes only outside the flight box; trench: conduits, vent boxes and rib frames on the wall
  *     faces), and their panels are tinted in procedural plating patterns (2x2 plates, seam rows).
  *   - setSector(sector): recolours panels and glow from the wave's sector.
  *   - update(scroll, ...): positions the scrolling groups, pulses the glow strips.
@@ -82,6 +83,12 @@ export class SurfaceField {
             this.greebles.setMatrixAt(gi++, d.matrix);
             this.greebleBase.push(k);
         };
+        const light = (x: number, y: number, z: number, sx: number, sz: number) => {
+            d.position.set(x, y, z);
+            d.scale.set(sx, 1, sz);
+            d.updateMatrix();
+            this.windows.setMatrixAt(wi++, d.matrix);
+        };
         for (let r = 0; r < this.rows; r++)
             for (let c = 0; c < this.cols; c++) {
                 const h = 0.2 + hash(c, r % this.P, 3) * hash(c + 9, r % this.P, 5) * 1.1;
@@ -99,12 +106,43 @@ export class SurfaceField {
                 const g = hash(c, rr, 23),
                     x = (c - (this.cols - 1) / 2) * CELL,
                     z = 20 - r * CELL;
-                if (g > 0.84) greeble(x, h, z, CELL * 0.6, 0.16, CELL * 0.4, 0.55); // vent
-                else if (g > 0.74) greeble(x + (hash(c, rr, 29) - 0.5) * 0.8, h, z, 0.22, 0.2, CELL, 0.85); // pipe
+                const s = hash(c, rr, 37);
+                // Outside the flight box (|x| <= 9) structures may stand tall: they only frame the lane.
+                if (Math.abs(x) >= 12 && s > 0.86) {
+                    if (s > 0.94) {
+                        // Superstructure: stepped tiers with a lit band on top.
+                        const t1 = 1 + 1.4 * hash(c, rr, 41),
+                            t2 = 0.6 + 0.9 * hash(c, rr, 43);
+                        greeble(x, h, z, CELL * 0.9, t1, CELL * 0.85, 0.9);
+                        greeble(x, h + t1, z, CELL * 0.6, t2, CELL * 0.55, 1.05);
+                        greeble(x, h + t1 + t2, z, CELL * 0.35, 0.3, CELL * 0.3, 0.75);
+                        light(x, h + t1 + t2 + 0.3, z, 1.6, 0.5);
+                    } else if (s > 0.9) {
+                        // Mast: a thin spar with a crossbar and a lit tip.
+                        const mh = 2.2 + 1.6 * hash(c, rr, 47);
+                        greeble(x, h, z, 0.6, 0.4, 0.6, 0.7);
+                        greeble(x, h + 0.4, z, 0.16, mh, 0.16, 0.95);
+                        greeble(x, h + 0.4 + mh * 0.7, z, 1.2, 0.1, 0.1, 0.85);
+                        light(x, h + 0.4 + mh, z, 0.5, 1);
+                    } else {
+                        // Dish: a pillar, a wide flat dish and a centre spike.
+                        greeble(x, h, z, 0.5, 0.8, 0.5, 0.8);
+                        greeble(x, h + 0.8, z, CELL * 0.8, 0.14, CELL * 0.8, 1.1);
+                        greeble(x, h + 0.94, z, 0.12, 0.6, 0.12, 0.9);
+                    }
+                } else if (g > 0.84)
+                    greeble(x, h, z, CELL * 0.6, 0.16, CELL * 0.4, 0.55); // vent
+                else if (g > 0.74)
+                    greeble(x + (hash(c, rr, 29) - 0.5) * 0.8, h, z, 0.22, 0.2, CELL, 0.85); // pipe
                 else if (g > 0.68 && h < 0.9) {
                     const sh = 0.25 + 0.3 * hash(c, rr, 31); // stack, with a smaller cap
                     greeble(x, h, z, 0.55, sh, 0.55, 1.15);
                     greeble(x, h + sh, z, 0.3, 0.12, 0.3, 0.7);
+                } else if (g > 0.62 && h < 0.9) {
+                    for (let f = -1; f <= 1; f++) greeble(x + f * 0.45, h, z, 0.12, 0.35, CELL * 0.7, 0.8); // cooling fins
+                } else if (g > 0.57 && h < 0.9) {
+                    greeble(x, h, z, CELL * 0.7, 0.3, CELL * 0.45, 1); // sensor block with a lit slit
+                    light(x, h + 0.3, z, 1.4, 0.4);
                 } else if (g < 0.05) greeble(x, h, z, CELL * 0.8, 0.08, CELL * 0.8, 0.6); // hatch
                 if (hash(c, r % this.P, 17) > 0.9) {
                     d.position.set((c - (this.cols - 1) / 2) * CELL, h + 0.06, 20 - r * CELL);
@@ -141,11 +179,15 @@ export class SurfaceField {
             light = new THREE.Color(s.hullLight);
         const c = new THREE.Color();
         for (let i = 0; i < this.base.length; i++) {
-            c.copy(hull).lerp(light, 0.15 + 0.5 * (this.base[i].r - 0.7)).multiplyScalar(this.base[i].r);
+            c.copy(hull)
+                .lerp(light, 0.15 + 0.5 * (this.base[i].r - 0.7))
+                .multiplyScalar(this.base[i].r);
             this.panels.setColorAt(i, c);
         }
         if (this.panels.instanceColor) this.panels.instanceColor.needsUpdate = true;
-        this.greebleBase.forEach((k, i) => this.greebles.setColorAt(i, c.copy(hull).lerp(light, 0.3).multiplyScalar(k)));
+        this.greebleBase.forEach((k, i) =>
+            this.greebles.setColorAt(i, c.copy(hull).lerp(light, 0.3).multiplyScalar(k))
+        );
         if (this.greebles.instanceColor) this.greebles.instanceColor.needsUpdate = true;
         const w = hdr(s.glow, 1.6);
         for (let i = 0; i < this.windows.count; i++) this.windows.setColorAt(i, w);
@@ -214,7 +256,16 @@ export class TrenchField {
             gi = 0;
         // A box standing proud of a wall face (face at |x| = f) by `out`; protrusion stays under 0.3
         // so detail never reaches into the flight box.
-        const onFace = (side: number, f: number, out: number, y: number, z: number, h: number, l: number, k: number) => {
+        const onFace = (
+            side: number,
+            f: number,
+            out: number,
+            y: number,
+            z: number,
+            h: number,
+            l: number,
+            k: number
+        ) => {
             d.position.set(side * (f - out / 2 + 0.01), y, z);
             d.scale.set(out, h, l);
             d.updateMatrix();
@@ -238,10 +289,12 @@ export class TrenchField {
                     const face = TRENCH_HALF - pro;
                     const rr = r % this.P;
                     // A conduit run along the tier's top, broken here and there.
-                    if (t % 2 === 0 && hash(rr, t, side + 51) > 0.2) onFace(side, face, 0.2, (t + 1) * th - 0.35, z, 0.18, CELL, 0.6);
+                    if (t % 2 === 0 && hash(rr, t, side + 51) > 0.2)
+                        onFace(side, face, 0.2, (t + 1) * th - 0.35, z, 0.18, CELL, 0.6);
                     // Vent boxes and service hatches.
                     const g = hash(rr, t, side + 61);
-                    if (g > 0.72) onFace(side, face, 0.22, t * th + 0.6 + hash(rr, t, 67) * 1.0, z, 0.55, CELL * 0.6, 0.5);
+                    if (g > 0.72)
+                        onFace(side, face, 0.22, t * th + 0.6 + hash(rr, t, 67) * 1.0, z, 0.55, CELL * 0.6, 0.5);
                     else if (g < 0.12) onFace(side, face, 0.08, t * th + th / 2, z, th * 0.6, CELL * 0.7, 1.2);
                     // A glow strip along the base of every other tier, on the panel's face.
                     if (t % 2 === 1 && hash(r % this.P, t, 29) > 0.25) {
@@ -253,11 +306,12 @@ export class TrenchField {
                 }
             // Rib frames: a vertical beam up each wall every sixth row.
             if (r % 6 === 0)
-                for (const side of [-1, 1]) onFace(side, TRENCH_HALF - 0.9, 0.28, (this.tiers * th) / 2, z, this.tiers * th, 0.45, 0.45);
+                for (const side of [-1, 1])
+                    onFace(side, TRENCH_HALF - 0.9, 0.28, (this.tiers * th) / 2, z, this.tiers * th, 0.45, 0.45);
             // Floor tiles across the trench, and lights along its two edges.
             for (let c = 0; c < fcols; c++) {
                 const h = 0.06 + hash(c, r % this.P, 41) * 0.16;
-                d.position.set((c - (fcols - 1) / 2) * (TRENCH_HALF * 2 / fcols), h / 2 - 0.02, z);
+                d.position.set((c - (fcols - 1) / 2) * ((TRENCH_HALF * 2) / fcols), h / 2 - 0.02, z);
                 d.scale.set((TRENCH_HALF * 2) / fcols - 0.06, h, CELL * 0.94);
                 d.updateMatrix();
                 this.floor.setMatrixAt(r * fcols + c, d.matrix);
@@ -286,15 +340,22 @@ export class TrenchField {
             light = new THREE.Color(s.hullLight);
         const c = new THREE.Color();
         this.wallBase.forEach((k, i) => {
-            c.copy(hull).lerp(light, (k - 0.75) * 0.9).multiplyScalar(k);
+            c.copy(hull)
+                .lerp(light, (k - 0.75) * 0.9)
+                .multiplyScalar(k);
             this.walls.setColorAt(i, c);
         });
         this.floorBase.forEach((k, i) => {
-            c.copy(hull).lerp(light, 0.1).multiplyScalar(k * 0.8);
+            c.copy(hull)
+                .lerp(light, 0.1)
+                .multiplyScalar(k * 0.8);
             this.floor.setColorAt(i, c);
         });
-        this.greebleBase.forEach((k, i) => this.greebles.setColorAt(i, c.copy(hull).lerp(light, 0.25).multiplyScalar(k)));
-        for (const m of [this.walls, this.floor, this.greebles]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        this.greebleBase.forEach((k, i) =>
+            this.greebles.setColorAt(i, c.copy(hull).lerp(light, 0.25).multiplyScalar(k))
+        );
+        for (const m of [this.walls, this.floor, this.greebles])
+            if (m.instanceColor) m.instanceColor.needsUpdate = true;
         this.stripBase.copy(hdr(s.glow, 1.7));
     }
 

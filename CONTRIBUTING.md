@@ -196,8 +196,9 @@ that slides in during the approach and the trench entrance beyond which it gives
 exist only beyond the entrance, so you dive into the trench seamlessly.
 
 **Procedural detail.** Each field has a second instanced layer of greebles from `hash()`: on the surface,
-vents, pipes, stacks with caps and flush hatches (kept under 1.5 high so they never read as something to
-dodge); in the trench, conduit runs along the tiers, vent boxes, service hatches and rib frames every
+vents, pipes, stacks with caps, cooling fins, lit sensor blocks and flush hatches (kept under 1.5 high
+inside the flight box so they never read as something to dodge), and beyond |x| = 12, outside the box,
+taller stepped superstructures, masts with lit tips and dishes that frame the lane; in the trench, conduit runs along the tiers, vent boxes, service hatches and rib frames every
 sixth row (standing under 0.3 proud of the wall face, so nothing reaches into the flight box). Panels
 are tinted in plating patterns: 2x2 plates of alternating tone, darker seam rows, then noise.
 

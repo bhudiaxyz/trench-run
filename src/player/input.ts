@@ -17,7 +17,8 @@
  *
  * Highlights
  *   - Mapped keys preventDefault, so Space and the arrows never scroll the page or press a focused button.
- *   - The stick is analog, with a small dead zone: a nudge is a nudge. Keys and pad d-pad are full speed.
+ *   - The stick is analog, with a small radial dead zone: a nudge is a nudge, and full speed comes at
+ *     60% of its travel. Keys and pad d-pad are full speed.
  *
  * See also: core/physics.ts (Input), main.ts (pause / menu keys), index.html (#touch); CONTRIBUTING.md "9. Input".
  */
@@ -29,13 +30,22 @@ export const isTouch = matchMedia("(pointer: coarse)").matches;
 type Dir = "left" | "right" | "up" | "down";
 type Btn = "fire" | "torpedo";
 
-const held: Record<Dir | Btn, boolean> = { left: false, right: false, up: false, down: false, fire: false, torpedo: false };
+const held: Record<Dir | Btn, boolean> = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    fire: false,
+    torpedo: false,
+};
 /** Fingers holding each touch button (pointerId). */
 const touches: Record<Btn, Set<number>> = { fire: new Set(), torpedo: new Set() };
 /** The joystick's analog vector (x right, y up), each -1..1. */
 let stickX = 0,
     stickY = 0;
-const DEAD = 0.14;
+/** Stick push (0..1 of its radius) where movement starts, and where it reaches full speed. */
+const DEAD = 0.1;
+const FULL = 0.6;
 
 export const KEYS: Record<string, Dir | Btn> = {
     ArrowLeft: "left",
@@ -127,11 +137,13 @@ function setupStick(zone: HTMLElement) {
             color: { front: "var(--accent)", back: "color-mix(in srgb, var(--ink) 30%, transparent)" },
         });
         pad.on("move", (e) => {
-            // Analog: the knob's direction scaled by how far it is pushed (force ~0..1, slightly over at the rim).
-            const m = Math.min(1, e.data.force * 1.15);
+            // Analog: the knob's direction scaled by how far it is pushed (force 0..1 at the rim). The dead
+            // zone is radial and rescaled so speed rises from zero, and full speed comes at FULL, well short
+            // of the rim: thumbs rarely hold a small stick at its edge.
+            const m = Math.max(0, Math.min(1, (e.data.force - DEAD) / (FULL - DEAD)));
             const { x, y } = e.data.vector;
-            stickX = Math.abs(x * m) < DEAD ? 0 : x * m;
-            stickY = Math.abs(y * m) < DEAD ? 0 : y * m;
+            stickX = x * m;
+            stickY = y * m;
         });
         pad.on("end", () => (stickX = stickY = 0));
     }).observe(zone);
