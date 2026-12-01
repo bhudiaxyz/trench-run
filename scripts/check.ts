@@ -23,7 +23,7 @@ import {
     type GameEvent,
     type Stage,
 } from "../src/core/game.ts";
-import { SHIP_R, TICK } from "../src/core/physics.ts";
+import { SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
 import { freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
 
 let failed = 0;
@@ -244,6 +244,21 @@ section("10. Wave modifiers from wave 10");
     for (let i = 0; i < 40 * 6 && !g.ents.some((e) => e.kind === "tie"); i++) g.update(TICK, idle);
     const tie = g.ents.find((e) => e.kind === "tie");
     ok(!!tie && tie.hp === 2, `ace TIEs take two hits (wave ${aces + 1})`);
+}
+
+section("11. Touch flight answers faster and flies quicker");
+{
+    const settle = (touch: boolean) => {
+        const g = new Game(0, { touch });
+        g.ents = [];
+        let ticks = 0;
+        while (g.ship.vx < VMAX_X * 0.9 && ticks < 100) (g.update(TICK, { x: 1, y: 0, fire: false, torpedo: false }), ticks++);
+        return { ticks, top: g.ship.vx };
+    };
+    const keys = settle(false),
+        touch = settle(true);
+    ok(touch.ticks < keys.ticks, `touch reaches 90% speed sooner (${touch.ticks} vs ${keys.ticks} ticks)`);
+    ok(touch.top > VMAX_X * 0.9, "touch reaches speed");
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

@@ -141,6 +141,8 @@ export interface GameOpts {
     stage?: Stage;
     /** Aim assist strength, 0..1 (on by default for touch screens). */
     assist?: number;
+    /** A touch screen: faster-answering flight. */
+    touch?: boolean;
 }
 
 export const MAX_SHIELDS = 6;
@@ -258,6 +260,8 @@ export class Game {
     combo = 1;
     /** Aim assist strength, 0..1 (main.ts sets it from the options). */
     assist = 0;
+    /** Touch play: the ship uses the snappier flight profile (core/physics.ts ACCEL_TOUCH). */
+    readonly touch: boolean;
     /** This wave's power node is down: the trench runs at NODE_SLOW. */
     nodeDown = false;
     onEvent: (e: GameEvent, d: EventData) => void = () => {};
@@ -280,6 +284,7 @@ export class Game {
         this.demo = !!opts.demo;
         this.god = !!opts.god || this.demo;
         this.assist = opts.assist ?? 0;
+        this.touch = !!opts.touch;
         this.load(n, opts.stage ?? "space");
     }
 
@@ -480,7 +485,7 @@ export class Game {
         this.stageDist += this.speed * TICK;
         if (this.stage === "trench" || this.stage === "miss" || this.stage === "boom") this.entryZ += this.speed * TICK;
 
-        stepShip(s, input, this.boundX);
+        stepShip(s, input, this.boundX, this.touch);
 
         // Firing: lasers (hold), proton torpedo (press).
         const canFire = this.stage === "space" || this.stage === "surface" || this.stage === "trench";

@@ -10,8 +10,9 @@
  * Operations
  *   - TICK: the fixed simulation step, 40 Hz, so play is identical on every refresh rate.
  *   - Input: the merged device state, { x, y, fire, torpedo }; x and y run -1..1 (y up).
- *   - stepShip(ship, input, boundX): one tick of acceleration-limited motion, clamped to the
- *     plane's bounds (BOUNDS.y0 .. y1 in height, ±boundX across).
+ *   - stepShip(ship, input, boundX, touch?): one tick of acceleration-limited motion, clamped to the
+ *     plane's bounds (BOUNDS.y0 .. y1 in height, ±boundX across). touch uses the snappier profile
+ *     (ACCEL_TOUCH, TOUCH_SPEED).
  *   - BOUNDS: the flight box per stage; trench is narrow, space and surface are wide.
  *
  * Highlights
@@ -62,15 +63,23 @@ export function newShip(): Ship {
 }
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+/** Touch play: a thumb on a small stick can't feather like a key or a pad, so the ship answers
+ *  faster (ACCEL_TOUCH) and flies a little quicker (TOUCH_SPEED). The validator assumes 72% of the
+ *  keyboard top speed, so the faster profile never makes a trench harder to prove. */
+export const ACCEL_TOUCH = 16;
+export const TOUCH_SPEED = 1.12;
 const K = 1 - Math.exp(-TICK * ACCEL);
+const K_TOUCH = 1 - Math.exp(-TICK * ACCEL_TOUCH);
 
-export function stepShip(s: Ship, input: Input, boundX: number) {
+export function stepShip(s: Ship, input: Input, boundX: number, touch = false) {
     s.px = s.x;
     s.py = s.y;
     const ix = clamp(input.x, -1, 1),
         iy = clamp(input.y, -1, 1);
-    s.vx += (ix * VMAX_X - s.vx) * K;
-    s.vy += (iy * VMAX_Y - s.vy) * K;
+    const k = touch ? K_TOUCH : K,
+        vm = touch ? TOUCH_SPEED : 1;
+    s.vx += (ix * VMAX_X * vm - s.vx) * k;
+    s.vy += (iy * VMAX_Y * vm - s.vy) * k;
     s.x += s.vx * TICK;
     s.y += s.vy * TICK;
     const lo = BOUNDS.wide.y0,

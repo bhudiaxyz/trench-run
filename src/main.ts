@@ -280,7 +280,7 @@ function bindings() {
 function startRun(n: number) {
     unlock();
     startN = n;
-    game = new Game(n, { assist: save.assist ? 1 : 0 });
+    game = new Game(n, { assist: save.assist ? 1 : 0, touch: isTouch });
     game.onEvent = onEvent;
     shownN = -1;
     paused = false;

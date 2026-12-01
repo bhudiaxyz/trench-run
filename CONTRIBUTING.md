@@ -76,6 +76,9 @@ by `game.alpha`, so play is identical on any refresh rate.
 The ship flies on a flat plane: x across, y up, z = 0. The world rushes toward it along +z; things spawn at
 negative z (about -150 for enemies, farther for ground and trench things). The input is two analog axes;
 velocity eases toward `input * VMAX` (10 across, 8 up), so a nudge is a nudge and a push is quick.
+On touch screens the ship answers faster (`ACCEL_TOUCH` 16 against 9) and flies 12% quicker
+(`TOUCH_SPEED`): a thumb on a small stick can't feather like a key. The validator assumes 72% of
+the keyboard speed, so the touch profile never makes a trench harder to prove.
 The flight box is `x in +-9, y in 0.8..7.2` in the open, narrowing to `+-4.4` once the trench walls
 close round (`Game.boundX`, eased, starting 70 units before the entrance). The camera sits behind
 (chase) or at the canopy (cockpit) and widens its field of view on tall screens so the whole box fits.
@@ -192,11 +195,24 @@ fireball, and the catwalk, gate, pillar and exhaust port.
 
 `SpaceSky`: a camera-following sphere with the fBm nebula and Milky Way shader, sampled on a coarse
 direction grid and posterised, so every patch and star is a chunky pixel. The nebula is drawn at
-`NEBULA_K` (0.35 in linear light, about half as bright on screen); stars are not dimmed. `VoxelPlanet`
+`NEBULA_K` (0.068 in linear light: through ACES's toe, about 17% of its undimmed brightness on
+screen, 28% of the earlier 0.35), so it stays a faint texture behind play. Stars are sparse
+(`STAR_RATE`, 0.475% of sky cells) and drawn at `STAR_K` (0.254 linear, about 70% on screen, since
+ACES compresses highlights), so TIE fighters don't hide among them. The faintest (most distant)
+stars are cut by a further `FAR_STAR_K` (0.401 linear, half as bright on screen), easing back to
+full for the brightest, which gives the star field depth. The planet body is drawn at `PLANET_K`
+(0.16, 30% of its undimmed on-screen brightness) and its ring at `RING_K` (0.204, 40%); the speed streaks at
+`DUST_OPACITY` (0.186, about 52% of the earlier 0.7).
+
+**Keep the backdrop dull.** Every backdrop item stays dim so play objects read against it. A
+percentage cut is meant on screen: the frame goes through ACES (exposure 1.05) and sRGB, whose toe
+crushes low values and shoulder compresses highlights, so each constant above was solved through
+that curve rather than scaled linearly. `VoxelPlanet`
 and `DeathStar` are instanced cube shells (unlit, sun term baked in). The planet has latitude bands and
 thresholded-noise storm spots. The Death Star has a carved superlaser dish, a sunk equatorial trench,
 city-block plating (4-voxel cells of their own shade), panel lines, glow lines and scattered lit
-windows, and is drawn at `DEATH_STAR_K` (0.75) while whole.
+windows, and is drawn at `DEATH_STAR_K` (0.223 linear, half the on-screen brightness of the earlier
+0.75, so TIE fighters read against it) while whole.
 
 **The explosion.** `DeathStar.explode(e)` is stateless in `e` (0 whole to about 1.7 gone; the view maps
 the `boom` clock onto it, covering the explosion and the pause). It blends the original cube-by-cube

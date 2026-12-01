@@ -10,7 +10,8 @@
  *   - SpaceSky: a camera-following sphere with a fragment shader: fBm nebula and a Milky Way band
  *     (the GLSL of the sibling voxel-planet project's sky), posterised and sampled on a coarse
  *     direction grid so every nebula patch and star is a chunky pixel. Slow drift keeps it alive.
- *     The nebula is drawn at NEBULA_K brightness so it never competes with play.
+ *     The nebula is drawn at NEBULA_K brightness, and the stars are sparse (STAR_RATE) and dimmed
+ *     (STAR_K), so neither competes with play.
  *   - VoxelPlanet: a half-shell of cubes shaded by latitude bands and Noise3, with storm spots and
  *     optional rings.
  *   - DeathStar: a front-hemisphere shell of cubes with an equatorial trench, city-block plating,
@@ -20,7 +21,9 @@
  *     and an equatorial disc) and three additive shockwave rings.
  *   - VoxelText: lines of glowing 5x7-pixel letters made of cubes (the grid that "spells out" the
  *     message on the approach, as in the 1983 game).
- *   - DustField: line-segment streaks that rush toward the camera, longer the faster you fly.
+ *   - DustField: line-segment streaks that rush toward the camera, longer the faster you fly, at
+ *     DUST_OPACITY. The planet (PLANET_K), its ring (RING_K) and the Death Star (DEATH_STAR_K) are
+ *     dimmed the same way: every backdrop item stays dull behind play.
  *   - planetVoxels / deathStarVoxels / textVoxels: the pure generators behind the instanced meshes.
  *
  * Highlights
@@ -36,10 +39,25 @@ import { COLORS, type Sector } from "../core/palette";
 import { rng } from "../core/random";
 import { hash, hdr } from "./voxel";
 
-/** Nebula and Milky Way brightness (stars are not dimmed). */
-const NEBULA_K = 0.35;
-/** The Death Star's hull brightness while whole: dim enough not to compete with play. */
-const DEATH_STAR_K = 0.75;
+/** Nebula and Milky Way brightness, in linear light (stars are not dimmed). ACES's toe darkens low
+ *  values steeply, so 0.068 shows at about 28% of the on-screen brightness 0.35 gave. */
+const NEBULA_K = 0.068;
+/** The Death Star's hull brightness while whole, so TIE fighters read against it: 0.223 shows at
+ *  half the on-screen brightness 0.75 gave (through ACES and sRGB). */
+const DEATH_STAR_K = 0.223;
+/** Stars: the share of sky cells that hold one, and their brightness. Kept sparse and dim so TIE
+ *  fighters don't hide among them; 0.254 shows at about 70% of full on screen (ACES compresses
+ *  highlights, so the linear cut is larger). */
+const STAR_RATE = 0.00475;
+const STAR_K = 0.254;
+/** The faintest, most distant stars are cut further: 0.401 shows them at half their on-screen brightness. */
+const FAR_STAR_K = 0.401;
+/** The voxel planet and its ring, kept dull behind play: 0.16 shows the body at 30% of its undimmed
+ *  on-screen brightness, 0.204 shows the ring at 40%. */
+const PLANET_K = 0.16;
+const RING_K = 0.204;
+/** The speed streaks' opacity: 0.186 shows them at about 52% of the on-screen brightness 0.7 gave. */
+const DUST_OPACITY = 0.186;
 
 // ---- Sky --------------------------------------------------------------------------------------------
 
@@ -102,10 +120,12 @@ void main() {
     // Stars: one cell, one pixel.
     vec3 sc = floor(d * uPix * 1.7);
     float r = h3(sc);
-    float st = step(0.9905, r);
+    float st = step(${(1 - STAR_RATE).toFixed(5)}, r);
     float tw = 0.65 + 0.35 * sin(uTime * 2.0 + r * 60.0);
-    float mag = (r - 0.9905) / 0.0095;
-    col += uStar * st * tw * (0.6 + 1.6 * mag);
+    float mag = (r - ${(1 - STAR_RATE).toFixed(5)}) / ${STAR_RATE.toFixed(5)};
+    // Depth: the faintest (farthest) stars drop to FAR_STAR_K, easing back to full for the brightest.
+    float depth = mix(${FAR_STAR_K.toFixed(3)}, 1.0, mag);
+    col += uStar * st * tw * (0.6 + 1.6 * mag) * depth * ${STAR_K.toFixed(3)};
     gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -235,9 +255,11 @@ export class VoxelPlanet {
     setSector(s: Sector, seed: number) {
         this.clear();
         this.body = cubesMesh(planetVoxels(s, seed), 1);
+        (this.body.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_K);
         this.group.add(this.body);
         if (s.rings) {
             this.ring = cubesMesh(ringVoxels(s), 1);
+            (this.ring.material as THREE.MeshBasicMaterial).color.setScalar(RING_K);
             this.group.add(this.ring);
         }
     }
@@ -669,7 +691,7 @@ export class DustField {
         g.setAttribute("position", new THREE.BufferAttribute(this.pos, 3));
         this.lines = new THREE.LineSegments(
             g,
-            new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.7, toneMapped: false })
+            new THREE.LineBasicMaterial({ color, transparent: true, opacity: DUST_OPACITY, toneMapped: false })
         );
         this.lines.frustumCulled = false;
     }
