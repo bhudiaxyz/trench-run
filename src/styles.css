@@ -418,8 +418,9 @@ kbd {
     transition: background 0.8s ease;
     overflow-y: auto;
 }
+/* The attract mode shows through, dimmed so the menu reads first. */
 #boot.ready {
-    background: color-mix(in srgb, var(--bg) 50%, transparent);
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
 }
 body.playing #boot {
     display: none;
