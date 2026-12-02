@@ -10,7 +10,8 @@
  *     and its sector, the stage name and a stage progress bar. Bottom bar: six shield pips, score,
  *     best, the torpedo prompt ("align with the port", then "lock: fire!"), and the combo multiplier
  *     while a chain of kills is running.
- *   - message(text, ms): a fading status line ("The Death Star is destroyed", "Use the Force").
+ *   - message(text, ms, visible): a fading status line ("The Death Star is destroyed", "Use the
+ *     Force"); visible = false only announces it to screen readers (the approach's voxel text).
  *   - cheer(text, ms): the large victory line when the Death Star goes ("Great shot, kid").
  *   - floater(x, y, text, cls): a rising score that fades, at a screen position.
  *   - flash(kind): a brief full-screen flash (red when hit, white at the finale, gold for bonuses).
@@ -116,10 +117,10 @@ export function drawHud(g: Game, best: number) {
     cls("h-combo", "show", g.combo > 1);
 }
 
-export function message(text: string, ms = 2200) {
+export function message(text: string, ms = 2200, visible = true) {
     const el = $("h-msg");
     el.textContent = text;
-    el.classList.add("show");
+    el.classList.toggle("show", visible);
     clearTimeout(msgTimer);
     msgTimer = window.setTimeout(() => el.classList.remove("show"), ms);
 }

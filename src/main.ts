@@ -343,7 +343,8 @@ function onEvent(e: GameEvent, d: EventData) {
     } else if (e === "stage") {
         const m = STAGE_BANNER[d.stage!];
         if (m) message(m, 1800);
-        else if (d.stage === "approach") message(g.wave.message.join(" "), 4200);
+        // The voxel text shows it; the hidden status line still announces it to screen readers.
+        else if (d.stage === "approach") message(g.wave.message.join(" "), 4200, false);
     }
     if (e === "over") {
         record(g.score, g.n);
