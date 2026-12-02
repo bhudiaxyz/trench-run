@@ -812,15 +812,29 @@ export function portModel(px: number, py: number): Character {
 
 // ---- Registry ---------------------------------------------------------------------------------------
 
+/** Imperial fighters' hull brightness: 1.527 shows them 15% brighter on screen (through ACES), so
+ *  they read against the dull backdrop. Materials are per model, so this never compounds. */
+const IMPERIAL_K = 1.527;
+function brightened(make: () => Character): () => Character {
+    return () => {
+        const c = make();
+        c.group.traverse((n) => {
+            const m = (n as THREE.Mesh).material;
+            if (m instanceof THREE.MeshStandardMaterial) m.color.setScalar(IMPERIAL_K);
+        });
+        return c;
+    };
+}
+
 export const MODELS: Record<ModelId, () => Character> = {
     xwing: xwingModel,
     pilot: pilotModel,
     astromech: astromechModel,
     ywing: ywingModel,
-    tie: tieModel,
-    interceptor: interceptorModel,
-    bomber: bomberModel,
-    vader: vaderModel,
+    tie: brightened(tieModel),
+    interceptor: brightened(interceptorModel),
+    bomber: brightened(bomberModel),
+    vader: brightened(vaderModel),
     probe: probeModel,
     bunker: bunkerModel,
     tower: towerModel,

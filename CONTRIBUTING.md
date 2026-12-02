@@ -160,6 +160,22 @@ hits and blasts. The Governor steps quality down at runtime (resolution, bloom, 
 `FADE_FAR` (210): an enemy at the spawn distance shows at about a quarter of its brightness and
 brightens as it closes. The sky, planet and Death Star opt out of fog.
 
+**Dives and the pull-out** (view-only: the Game's ship, rules and stage timings are untouched).
+Every offset below is zero at both ends of its window, so each joins the plain chase camera seamlessly.
+
+- **Onto the surface** (the approach, `approachU` 0..1): the Death Star grows as you close in
+  (capped at x1.5, so its radius stays well short of its distance) and sinks under the horizon; the
+  surface rises 16 units to meet you; the camera lifts and looks down, banks through a gentle S, its
+  field of view widens and the speed streaks surge mid-dive.
+- **Into the trench** (first run only, from 60 units before the entrance to 25 inside; a retry starts
+  part way in, so the dive would jump): the camera rises and looks down into the trench, the X-wing
+  pitches nose-down into it and pulls up level between the walls, with the same FOV and streak rush.
+- **Out of the Death Star** (the `boom` stage): the X-wing climbs out nose-up as the trench and
+  surface drop 70 units away beneath it (`PULL_DROP` over `PULL_CLIMB`, 1.8 s); the station blows
+  `PULL_DELAY` (0.7 s) after the hit, once you are climbing clear, with the explosion still reaching
+  e = 1 at the same moment of `BOOM_SECONDS`; the camera tilts up to watch it from space and eases
+  back before the next wave's dogfight. The bank and FOV kicks stay off under `prefers-reduced-motion`.
+
 **Feedback voxels.** A contact shadow (three stacked thin slabs, a stepped cross) sits on the panel
 top under the ship (`SurfaceField.heightAt`) or on the trench floor, smaller and fainter with
 height. A bolt that lands on the surface (the `impact` event) throws sparks and leaves a glowing
@@ -183,7 +199,8 @@ red and orange; Imperial cold grey with red or cyan lenses.
 
 ## 12. Voxel models
 
-`render/models.ts` is the roster, built from `render/voxel.ts` boxes. Ships are authored facing -z
+`render/models.ts` is the roster, built from `render/voxel.ts` boxes. The Imperial fighters' hulls
+are drawn at `IMPERIAL_K` (1.527, 15% brighter on screen) so they read against the dull backdrop. Ships are authored facing -z
 and the Imperials are turned round in the view. Rigs: the X-wing's four S-foils open and close, its engine
 flames flicker, the pilot's head turns into the bank and the astromech's dome swings; towers rise and
 their heads yaw to track you; wall guns swivel; mines tumble. Roster: Pip (pilot), Blip (astromech),
@@ -195,37 +212,51 @@ fireball, and the catwalk, gate, pillar and exhaust port.
 
 `SpaceSky`: a camera-following sphere with the fBm nebula and Milky Way shader, sampled on a coarse
 direction grid and posterised, so every patch and star is a chunky pixel. The nebula is drawn at
-`NEBULA_K` (0.068 in linear light: through ACES's toe, about 17% of its undimmed brightness on
-screen, 28% of the earlier 0.35), so it stays a faint texture behind play. Stars are sparse
+`NEBULA_K` (0.075 in linear light: through ACES's toe, about 19% of its undimmed brightness on
+screen, 30% of the earlier 0.35), so it stays a faint texture behind play. Stars are sparse
 (`STAR_RATE`, 0.475% of sky cells) and drawn at `STAR_K` (0.254 linear, about 70% on screen, since
 ACES compresses highlights), so TIE fighters don't hide among them. The faintest (most distant)
 stars are cut by a further `FAR_STAR_K` (0.401 linear, half as bright on screen), easing back to
 full for the brightest, which gives the star field depth. The planet body is drawn at `PLANET_K`
-(0.16, 30% of its undimmed on-screen brightness) and its ring at `RING_K` (0.204, 40%); the speed streaks at
+(0.116, about 22% of its undimmed on-screen brightness) and its ring at `RING_K` (0.204, 40%); the speed streaks at
 `DUST_OPACITY` (0.186, about 52% of the earlier 0.7).
+
+**The galaxy.** A spiral galaxy sits up and left of the Death Star (`GAL_DIR`, `GAL_SIZE`), drawn in
+the sky shader on the nebula's coarse grid so it is voxels too: a tilted disc with two log-spiral
+arms, a warm core and clumpy clusters, posterised, at `GAL_K` (dull). It is the nebula's light
+source: clouds within about 30 degrees of it are brightened (by up to `GAL_LIGHT`) and warmed by its
+light, falling off with angle, and clouds in front of it cut dark dust lanes across its disc.
 
 **Keep the backdrop dull.** Every backdrop item stays dim so play objects read against it. A
 percentage cut is meant on screen: the frame goes through ACES (exposure 1.05) and sRGB, whose toe
 crushes low values and shoulder compresses highlights, so each constant above was solved through
 that curve rather than scaled linearly. `VoxelPlanet`
 and `DeathStar` are instanced cube shells (unlit, sun term baked in). The planet has latitude bands and
-thresholded-noise storm spots. The Death Star has a carved superlaser dish, a sunk equatorial trench,
-city-block plating (4-voxel cells of their own shade), panel lines, glow lines and scattered lit
-windows, and is drawn at `DEATH_STAR_K` (0.223 linear, half the on-screen brightness of the earlier
+thresholded-noise storm spots, shaded for depth like the Death Star: the sun term in six hard steps,
+a darker band along the terminator and limb darkening toward the rim. The Death Star has a carved superlaser dish, a sunk equatorial trench,
+city-block plating (4-voxel cells, each one of four distinct greys), panel lines, glow lines and
+scattered lit windows. For depth the hull is pulled halfway to neutral grey and shaded like voxel
+pixel art: the sun term in five hard steps, limb darkening toward the rim, a concave dish (its far
+wall lit, its near wall shadowed), and the equatorial trench with a shadowed upper lip and a sunlit
+lower one. It and is drawn at `DEATH_STAR_K` (0.223 linear, half the on-screen brightness of the earlier
 0.75, so TIE fighters read against it) while whole.
 
 **The explosion.** `DeathStar.explode(e)` is stateless in `e` (0 whole to about 1.7 gone; the view maps
 the `boom` clock onto it, covering the explosion and the pause). It blends the original cube-by-cube
 burst with thrust-force's layered explosion:
 
-- a faceted (icosahedron) white-hot core that swells out of the station and burns out;
-- hull cubes that ignite in a staggered wave, fly outward on a decelerating curve (damped toward the
-  camera so nothing flies through it), tumble and shrink, cooling white, amber, red, soot through an
-  ember ramp; a third stay hull-grey chunks and the dish stays green;
+- a faceted (icosahedron) white-hot core that swells out of the station, flickers as it burns,
+  swells again as the inner reactor goes (e about 0.45), and burns out;
+- hull cubes that ignite in a wave racing out from the impact point (the front of the equatorial
+  trench), with a white-hot fracture line just ahead of it, then fly outward on a decelerating curve
+  (damped toward the camera so nothing flies through it), tumble and shrink, cooling white, amber,
+  red, soot through an ember ramp; a third stay hull-grey chunks and the dish stays green;
+- 20 voxel light beams that shoot out of the core and fade, and a horizontal lens streak through
+  the first flash;
 - 1,400 additive spark particles: a spherical spray, and 30% in a flat equatorial disc that reads as a
   ring of matter;
-- three additive shockwave rings: a wide one in the tilted equatorial plane, a later amber one, and a
-  hot camera-facing bubble.
+- five additive shockwave rings: a wide one in the tilted equatorial plane, a later amber one, a
+  hot camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one.
 
 The hull returns to full brightness as it blows. Hidden parts are shown during `View.warmup()` so
 their shaders compile before play.
@@ -249,7 +280,10 @@ are tinted in plating patterns: 2x2 plates of alternating tone, darker seam rows
 
 ## 15. Effects
 
-`fx/effects.ts`: one instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
+`fx/effects.ts`: a fighter's death (`fighterBlast`) mixes voxels and particles: the cube blast, a
+spray of additive pixel sparks (a 900-point pool of square points, cooling white, amber, red), wing
+panels tumbling off as flat slabs, a wider white shockwave and two smaller secondary pops a beat
+later. One instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
 point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
 Star's finale has its own layered effect (section 13).
 

@@ -11,7 +11,8 @@
  *     (the GLSL of the sibling voxel-planet project's sky), posterised and sampled on a coarse
  *     direction grid so every nebula patch and star is a chunky pixel. Slow drift keeps it alive.
  *     The nebula is drawn at NEBULA_K brightness, and the stars are sparse (STAR_RATE) and dimmed
- *     (STAR_K), so neither competes with play.
+ *     (STAR_K), so neither competes with play. A voxel spiral galaxy (GAL_*) lights the clouds near it
+ *     and is shadowed by the ones in front.
  *   - VoxelPlanet: a half-shell of cubes shaded by latitude bands and Noise3, with storm spots and
  *     optional rings.
  *   - DeathStar: a front-hemisphere shell of cubes with an equatorial trench, city-block plating,
@@ -40,8 +41,8 @@ import { rng } from "../core/random";
 import { hash, hdr } from "./voxel";
 
 /** Nebula and Milky Way brightness, in linear light (stars are not dimmed). ACES's toe darkens low
- *  values steeply, so 0.068 shows at about 28% of the on-screen brightness 0.35 gave. */
-const NEBULA_K = 0.068;
+ *  values steeply, so 0.075 shows at about 30% of the on-screen brightness 0.35 gave. */
+const NEBULA_K = 0.075;
 /** The Death Star's hull brightness while whole, so TIE fighters read against it: 0.223 shows at
  *  half the on-screen brightness 0.75 gave (through ACES and sRGB). */
 const DEATH_STAR_K = 0.223;
@@ -52,10 +53,16 @@ const STAR_RATE = 0.00475;
 const STAR_K = 0.254;
 /** The faintest, most distant stars are cut further: 0.401 shows them at half their on-screen brightness. */
 const FAR_STAR_K = 0.401;
-/** The voxel planet and its ring, kept dull behind play: 0.16 shows the body at 30% of its undimmed
- *  on-screen brightness, 0.204 shows the ring at 40%. */
-const PLANET_K = 0.16;
+/** The voxel planet and its ring, kept dull behind play: 0.116 shows the body at about 22% of its
+ *  undimmed on-screen brightness, 0.204 shows the ring at 40%. */
+const PLANET_K = 0.116;
 const RING_K = 0.204;
+/** The background galaxy: its direction (up and left of the Death Star, clear of the planet and the
+ *  HUD), angular radius, brightness (kept dull), and how strongly it lights the nebula near it. */
+const GAL_DIR = new THREE.Vector3(-0.44, 0.34, -0.83).normalize();
+const GAL_SIZE = 0.21;
+const GAL_K = 0.12;
+const GAL_LIGHT = 1.6;
 /** The speed streaks' opacity: 0.186 shows them at about 52% of the on-screen brightness 0.7 gave. */
 const DUST_OPACITY = 0.186;
 
@@ -111,12 +118,36 @@ void main() {
     float n2 = fbm(p * 2.1 + vec3(7.3, 1.1, 4.9));
     float neb = smoothstep(0.46, 0.80, n1);
     vec3 col = mix(uNebB, uNebA, smoothstep(0.35, 0.75, n2)) * neb * (0.25 + 0.55 * n2);
+    // The galaxy, a light source: clouds near it are lit (brighter, and warmed by its light), falling
+    // off with angular distance; elsewhere the nebula is unchanged.
+    vec3 G = vec3(${GAL_DIR.x.toFixed(4)}, ${GAL_DIR.y.toFixed(4)}, ${GAL_DIR.z.toFixed(4)});
+    float cg = dot(q, G);
+    float ga = acos(clamp(cg, -1.0, 1.0));
+    float shine = exp(-(ga * ga) / 0.30);
+    vec3 galLight = mix(uStar, vec3(1.0, 0.84, 0.62), 0.6);
+    col = col * (1.0 + ${GAL_LIGHT.toFixed(2)} * shine) + galLight * neb * shine * 0.35;
+    // The galaxy itself: a tilted disc with two log-spiral arms, a warm core and clumpy clusters, on
+    // the same coarse grid as the nebula (each patch a voxel). Clouds in front cut dust lanes across it.
+    vec3 gu = normalize(cross(G, vec3(0.0, 1.0, 0.0)));
+    vec3 gv = cross(gu, G);
+    vec2 uv = vec2(dot(q, gu), dot(q, gv)) / ${GAL_SIZE.toFixed(3)};
+    uv = mat2(0.866, -0.5, 0.5, 0.866) * uv;
+    uv.y /= 0.42;
+    float rr = length(uv);
+    float th = atan(uv.y, uv.x);
+    float arms = pow(0.5 + 0.5 * cos(2.0 * th - 7.0 * log(rr + 0.06)), 3.0);
+    float core = exp(-rr * rr * 40.0);
+    float gal = (exp(-rr * 3.0) * (0.25 + 0.75 * arms) + core * 1.6) * smoothstep(1.15, 0.7, rr) * step(0.0, cg);
+    gal *= (0.7 + 0.6 * h3(floor(d * uPix) + 3.0)) * (1.0 - 0.65 * neb);
+    gal = floor(gal * 5.0 + 0.5) / 5.0;
+    vec3 galCol = mix(mix(uNebA, uStar, 0.55), vec3(1.0, 0.86, 0.66), min(1.0, core * 1.4));
     // The Milky Way: a soft band across the sky.
     float bd = dot(q, normalize(vec3(0.25, 0.92, 0.3))) * 3.2;
     float band = exp(-bd * bd);
     col += mix(uNebB, uStar, 0.35) * band * 0.22 * (0.5 + n1);
     // Posterise, then dim: the nebula stays a quiet backdrop so the play plane holds the eye.
     col = floor(col * 6.0 + 0.5) / 6.0 * uNebK;
+    col += galCol * gal * ${GAL_K.toFixed(3)};
     // Stars: one cell, one pixel.
     vec3 sc = floor(d * uPix * 1.7);
     float r = h3(sc);
@@ -218,7 +249,12 @@ export function planetVoxels(s: Sector, seed: number, R = 14): Cube[] {
                 const wob = noise.fbm(x * 0.12, y * 0.35, z * 0.12, 3, 2, 0.5);
                 const t = (lat * 0.5 + 0.5) * bands.length * 1.6 + wob * 3.2;
                 const band = bands[((Math.floor(t) % bands.length) + bands.length) % bands.length];
-                const lit = 0.18 + 0.82 * Math.max(0, n.dot(SUN));
+                // Depth, as on the Death Star: the sun term in six hard steps, a darker band along the
+                // terminator, and limb darkening toward the rim (the camera looks along -z).
+                const ndl = n.dot(SUN);
+                const sun = Math.floor(Math.max(0, ndl) * 6 + 0.5) / 6;
+                const dusk = ndl > -0.05 && ndl < 0.18 ? 0.6 : 1;
+                const lit = (0.12 + 0.88 * sun) * dusk * (0.45 + 0.55 * Math.max(0, n.z));
                 // Storm ovals and pale spots: thresholded noise in posterised voxel blotches.
                 const spot = noise.get(x * 0.22 + 5, y * 0.5, z * 0.22);
                 const k = spot > 0.42 ? 1.18 : spot < -0.42 ? 0.78 : 1;
@@ -289,8 +325,16 @@ export class VoxelPlanet {
 export function deathStarVoxels(s: Sector, R = 22): (Cube & { glow: boolean })[] {
     const noise = new Noise3(4242);
     const out: (Cube & { glow: boolean })[] = [];
-    const hull = new THREE.Color(s.hull),
-        light = new THREE.Color(s.hullLight);
+    // Shades of grey: the sector's hull tints, pulled halfway to neutral grey.
+    const grey = (h: number) => {
+        const c = new THREE.Color(h);
+        const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        return c.lerp(new THREE.Color(l, l, l), 0.5);
+    };
+    const hull = grey(s.hull),
+        light = grey(s.hullLight);
+    /** Plating tones: each 4-voxel block takes one of these distinct greys. */
+    const TONES = [0.62, 0.78, 0.92, 1.08];
     const dish = new THREE.Vector3(-0.5, 0.42, 0.76).normalize();
     const green = hdr(COLORS.port, 2.6);
     const lineGlow = hdr(s.glow, 1.7);
@@ -308,16 +352,24 @@ export function deathStarVoxels(s: Sector, R = 22): (Cube & { glow: boolean })[]
                 const hi = ang < 0.34 ? R - 2.2 : trench ? R - 1.2 : R + 0.1;
                 if (r > hi || r < lo) continue;
                 const nn = noise.fbm(x * 0.25, y * 0.25, z * 0.25, 3, 2, 0.5);
-                const lit = 0.3 + 0.7 * Math.max(0, n.dot(SUN));
-                // City blocks: 4-voxel cells, each a shade of its own, so the hull reads as plating.
-                const block = 0.82 + 0.3 * hash(x >> 2, y >> 2, z >> 2);
+                // Depth: the sun term in five hard steps (cel-shaded greys), and limb darkening toward
+                // the rim (the camera looks along -z, so n.z is how squarely a cube faces it).
+                const sun = Math.floor(Math.max(0, n.dot(SUN)) * 5 + 0.5) / 5;
+                const limb = 0.5 + 0.5 * Math.max(0, n.z);
+                let lit = (0.2 + 0.8 * sun) * limb;
+                // The superlaser dish is concave: its far wall catches the sun, its near wall is shadowed.
+                if (ang < 0.34) lit *= 0.55 + 0.9 * Math.max(0, -n.dot(SUN) * 0.5 + 0.5) * (ang / 0.34);
+                // City blocks: 4-voxel cells, each one of a few distinct greys, so the hull reads as plating.
+                const block = TONES[Math.floor(hash(x >> 2, y >> 2, z >> 2) * TONES.length)];
                 let c = hull.clone().lerp(light, 0.35 + nn * 0.6).multiplyScalar(lit * block);
                 let glow = false;
                 if (ang < 0.07) {
                     c = green.clone();
                     glow = true;
                 } else if (ang < 0.4 && ang >= 0.3) c = light.clone().multiplyScalar(lit * 1.2);
-                else if (trench) c = hull.clone().multiplyScalar(lit * 0.6);
+                else if (trench) c = hull.clone().multiplyScalar(lit * (y === 1 ? 0.35 : 0.6)); // shadow under the upper lip
+                else if (y === -2) c = light.clone().multiplyScalar(lit * 1.15); // the sunlit lower lip
+                else if (y === 2) c.multiplyScalar(0.7); // the upper lip's edge, turned from the sun
                 else if (Math.abs(y) === 3 && (x + z) % 5 === 0) {
                     c = lineGlow.clone();
                     glow = true;
@@ -359,6 +411,8 @@ function dotTexture() {
 }
 
 const SPARKS = 1400;
+/** Light beams bursting out of the core. */
+const BEAMS = 20;
 const smooth = (a: number, b: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
@@ -367,12 +421,15 @@ const smooth = (a: number, b: number, x: number) => {
 /**
  * The Death Star, and its end. explode(e) is stateless in e (0 whole .. ~1.7 gone), so the finale
  * scrubs cleanly and nothing allocates per frame. It layers, after thrust-force's ship explosions:
- *   - a faceted white-hot core that swells out of the station and burns out;
- *   - the hull cubes, igniting in a staggered wave, flying out and tumbling while they cool white ->
- *     amber -> red -> soot (a third stay hull-grey chunks; the dish stays green);
+ *   - a faceted white-hot core that swells out of the station, flickers, swells again as the inner
+ *     reactor goes, and burns out;
+ *   - the hull cubes, igniting in a wave that races out from the impact point (a white-hot fracture
+ *     line at the wavefront), flying out and tumbling while they cool white -> amber -> red -> soot
+ *     (a third stay hull-grey chunks; the dish stays green);
+ *   - voxel light beams bursting out of the core, and a horizontal lens streak through the flash;
  *   - additive spark particles: a spherical spray, and a flat equatorial disc that reads as a ring;
- *   - three additive shockwave rings: a wide tilted equatorial one, a later amber one, and a hot
- *     camera-facing bubble.
+ *   - five additive shockwave rings: a wide tilted equatorial one, a later amber one, a hot
+ *     camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one.
  */
 export class DeathStar {
     readonly group = new THREE.Group();
@@ -391,6 +448,14 @@ export class DeathStar {
     private sDir = new Float32Array(SPARKS * 3);
     private sProp = new Float32Array(SPARKS * 3);
     private glow = new THREE.Color();
+    /** Per cube: when it ignites (e), a wave out from the impact point plus a little jitter. */
+    private ignite: number[] = [];
+    private beams: THREE.InstancedMesh;
+    private beamDir: THREE.Vector3[] = [];
+    private beamLen: number[] = [];
+    private streak: THREE.Mesh;
+    private q = new THREE.Quaternion();
+    private zAxis = new THREE.Vector3(0, 0, 1);
 
     constructor() {
         const additive = () =>
@@ -410,15 +475,18 @@ export class DeathStar {
 
         const ringGeo = new THREE.RingGeometry(0.86, 1, 64);
         const tilt = -Math.PI / 2 + 0.42; // the equatorial plane, tipped toward the camera
-        const specs: [number, number, number, number, [number, number, number]][] = [
-            [0.04, 5.2, 1.0, tilt, [1.8, 2.4, 3.0]],
-            [0.16, 3.4, 0.9, tilt, [3.0, 1.5, 0.4]],
-            [0.0, 2.2, 0.55, 0, [3.0, 2.6, 1.8]],
+        // [delay, grow, life, rotation x, rotation y, colour]
+        const specs: [number, number, number, number, number, [number, number, number]][] = [
+            [0.04, 5.2, 1.0, tilt, 0, [1.8, 2.4, 3.0]],
+            [0.16, 3.4, 0.9, tilt, 0, [3.0, 1.5, 0.4]],
+            [0.0, 2.2, 0.55, 0, 0, [3.0, 2.6, 1.8]],
+            [0.1, 4.0, 0.95, 0, Math.PI / 2 - 0.55, [2.6, 2.2, 3.0]], // polar, across the equator
+            [0.34, 8.0, 1.25, tilt, 0, [1.0, 0.9, 1.4]], // late, faint and huge
         ];
-        for (const [delay, grow, life, rx, c] of specs) {
+        for (const [delay, grow, life, rx, ry, c] of specs) {
             const mesh = new THREE.Mesh(ringGeo, additive());
             (mesh.material as THREE.MeshBasicMaterial).color.setRGB(c[0], c[1], c[2]);
-            mesh.rotation.x = rx;
+            mesh.rotation.set(rx, ry, 0);
             mesh.visible = false;
             this.rings.push({ mesh, delay, grow, life });
             this.group.add(mesh);
@@ -457,6 +525,25 @@ export class DeathStar {
             this.sProp.set([disc ? 200 + r() * 90 : 40 + r() * 190, 0.5 + r() * 0.9, disc ? 3 : Math.floor(r() * 3)], i * 3);
         }
         this.group.add(this.sparks);
+
+        // Light beams: long thin voxel shafts out of the core, mostly across the face we see.
+        const beamMat = additive();
+        beamMat.color.setRGB(2.6, 2.2, 1.5);
+        this.beams = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), beamMat, BEAMS);
+        this.beams.frustumCulled = false;
+        this.beams.visible = false;
+        for (let i = 0; i < BEAMS; i++) {
+            const a = r() * Math.PI * 2;
+            this.beamDir.push(new THREE.Vector3(Math.cos(a), Math.sin(a), (r() - 0.3) * 0.6).normalize());
+            this.beamLen.push(1.6 + r() * 2.6);
+        }
+        this.group.add(this.beams);
+
+        // The lens streak: a thin horizontal bar through the flash.
+        this.streak = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.01), additive());
+        (this.streak.material as THREE.MeshBasicMaterial).color.setRGB(2.2, 2.0, 2.6);
+        this.streak.visible = false;
+        this.group.add(this.streak);
     }
 
     setSector(s: Sector) {
@@ -469,6 +556,9 @@ export class DeathStar {
         this.cubes = deathStarVoxels(s);
         const r = rng(99);
         this.rnd = this.cubes.map(() => r());
+        // The torpedo goes in at the equatorial trench, front and centre: ignition races out from there.
+        const R = 22;
+        this.ignite = this.cubes.map((c, i) => (Math.hypot(c.x, c.y, c.z - R) / (2 * R)) * 0.26 + this.rnd[i] * 0.04);
         this.mesh = cubesMesh(this.cubes, this.size);
         (this.mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K);
         this.group.add(this.mesh);
@@ -496,8 +586,8 @@ export class DeathStar {
         for (let i = 0; i < this.cubes.length; i++) {
             const c = this.cubes[i],
                 rn = this.rnd[i];
-            // Ignition spreads through the hull in a quick, staggered wave.
-            const ee = Math.max(0, e - rn * 0.22);
+            // Ignition races out from the impact point in a wave.
+            const ee = Math.max(0, e - this.ignite[i]);
             // Outward and slowing (1 - exp): debris spreads into a cloud rather than flying through
             // the camera; the camera-ward component is damped for the same reason.
             v.set(c.x, c.y, c.z);
@@ -510,7 +600,9 @@ export class DeathStar {
             d.scale.setScalar(Math.max(0.001, 1 - ee * (0.5 + 0.4 * rn)));
             d.updateMatrix();
             mesh.setMatrixAt(i, d.matrix);
-            if (ee <= 0) mesh.setColorAt(i, c.c);
+            const front = this.ignite[i] - e;
+            if (ee <= 0 && e > 0 && front < 0.035) mesh.setColorAt(i, EMBER[0][1]); // the fracture line, just ahead of the wave
+            else if (ee <= 0) mesh.setColorAt(i, c.c);
             else {
                 const t = 1 - Math.min(1, ee / (0.55 + 0.6 * rn)); // life left
                 if (c.glow) col.copy(c.c).multiplyScalar(0.4 + t);
@@ -523,10 +615,42 @@ export class DeathStar {
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 
         const cm = this.core.material as THREE.MeshBasicMaterial;
-        this.core.visible = e > 0 && e < 0.8;
-        this.core.scale.setScalar(R * (0.3 + 0.75 * smooth(0, 0.4, e)));
+        this.core.visible = e > 0 && e < 0.95;
+        // Swells, flickers as it burns, then swells again as the inner reactor goes (e ~ 0.45).
+        const second = smooth(0.38, 0.48, e) * (1 - smooth(0.48, 0.9, e));
+        this.core.scale.setScalar(R * (0.3 + 0.75 * smooth(0, 0.4, e) + 0.35 * second));
         this.core.rotation.set(e * 2, e * 3, 0);
-        cm.opacity = 0.85 * smooth(0, 0.04, e) * (1 - smooth(0.1, 0.6, e));
+        const flicker = e < 0.35 ? 0.82 + 0.18 * Math.sin(e * 140) : 1;
+        cm.opacity = (0.85 * smooth(0, 0.04, e) * (1 - smooth(0.1, 0.6, e)) + 0.55 * second) * flicker;
+
+        // Light beams: shoot out early, stretch, and fade.
+        this.beams.visible = e > 0.01 && e < 0.55;
+        if (this.beams.visible) {
+            const grow = smooth(0.01, 0.2, e),
+                fade = 1 - smooth(0.18, 0.55, e);
+            (this.beams.material as THREE.MeshBasicMaterial).opacity = 0.75 * fade * flicker;
+            for (let i = 0; i < BEAMS; i++) {
+                const len = R * this.beamLen[i] * grow;
+                const dir = this.beamDir[i];
+                this.q.setFromUnitVectors(this.zAxis, dir);
+                d.position.copy(dir).multiplyScalar(R * 0.3 + len / 2);
+                d.quaternion.copy(this.q);
+                d.scale.set(R * 0.045, R * 0.045, Math.max(0.001, len));
+                d.updateMatrix();
+                this.beams.setMatrixAt(i, d.matrix);
+            }
+            this.beams.instanceMatrix.needsUpdate = true;
+            d.rotation.set(0, 0, 0); // the shared dummy goes back to Euler use for the hull cubes
+        }
+
+        // The lens streak: a flash of a horizontal bar across the screen, then gone.
+        this.streak.visible = e > 0 && e < 0.4;
+        if (this.streak.visible) {
+            const s = smooth(0, 0.05, e) * (1 - smooth(0.06, 0.4, e));
+            this.streak.scale.set(R * (4 + 10 * smooth(0, 0.2, e)), R * 0.035, 1);
+            this.streak.position.set(0, 0, R * 1.2);
+            (this.streak.material as THREE.MeshBasicMaterial).opacity = 0.9 * s;
+        }
 
         for (const r of this.rings) {
             const t = (e - r.delay) / r.life;
@@ -565,7 +689,7 @@ export class DeathStar {
 
     /** Parts that start hidden, so View.warmup() can compile their shaders before play. */
     hiddenObjects(): THREE.Object3D[] {
-        return [this.core, this.sparks, ...this.rings.map((r) => r.mesh)];
+        return [this.core, this.sparks, this.beams, this.streak, ...this.rings.map((r) => r.mesh)];
     }
 
     dispose() {
@@ -573,6 +697,11 @@ export class DeathStar {
         (this.core.material as THREE.Material).dispose();
         this.rings[0].mesh.geometry.dispose();
         for (const r of this.rings) (r.mesh.material as THREE.Material).dispose();
+        this.beams.geometry.dispose();
+        (this.beams.material as THREE.Material).dispose();
+        this.beams.dispose();
+        this.streak.geometry.dispose();
+        (this.streak.material as THREE.Material).dispose();
         this.sparks.geometry.dispose();
         const sm = this.sparks.material as THREE.PointsMaterial;
         sm.map?.dispose();

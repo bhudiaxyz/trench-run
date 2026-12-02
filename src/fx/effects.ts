@@ -9,6 +9,10 @@
  * Operations
  *   - blast(x, y, z, colour, scale): a dramatic explosion: a core burst of hot cubes, a spray of
  *     tumbling debris in the ship's colour, a shockwave ring, and a flash of light.
+ *   - fighterBlast(x, y, z, colour, scale): a fighter's death, voxel and particle mixed: the cube
+ *     blast, pixel sparks, wing panels tumbling off as flat slabs, a wider white shockwave and two
+ *     smaller secondary pops a beat later.
+ *   - burst(x, y, z, n, speed): additive pixel sparks (square points) that cool white -> amber -> red.
  *   - sparks(x, y, z, colour, n): a small spray (laser hits, spent fireballs, hull sparks).
  *   - trail(x, y, z, colour): one engine-trail cube; call it every frame or two.
  *   - scorch(x, y, z, colour, speed): a glowing mark where a bolt lands, riding the world past.
@@ -29,6 +33,15 @@ import { hdr } from "../render/voxel";
 const DEBRIS = 640;
 const RINGS = 10;
 const RING_CUBES = 26;
+/** Additive pixel sparks (square points, so they keep the pixel look) for fighter explosions. */
+const POINTS_N = 900;
+/** Spark colour over a spark's life, 1 (new) .. 0: white-hot, amber, red, out. HDR. */
+const SPARK_RAMP: [number, THREE.Color][] = [
+    [1.0, new THREE.Color(3.2, 3.0, 2.2)],
+    [0.65, new THREE.Color(3.0, 1.7, 0.45)],
+    [0.3, new THREE.Color(1.6, 0.35, 0.1)],
+    [0.0, new THREE.Color(0, 0, 0)],
+];
 
 interface Particle {
     x: number;
@@ -46,6 +59,8 @@ interface Particle {
     drag: number;
     /** Downward pull, units per second squared (smoke rises: negative). */
     grav: number;
+    /** Height relative to width and depth (flat slabs: wing panels). */
+    flat: number;
 }
 
 interface Ring {
@@ -70,8 +85,35 @@ export class Effects {
     private tmp = new THREE.Color();
     private zero = new THREE.Matrix4().makeScale(0, 0, 0);
     private cursor = 0;
+    // Pixel sparks: positions, velocities and life in flat arrays, colours rewritten as they cool.
+    private points: THREE.Points;
+    private pPos = new Float32Array(POINTS_N * 3);
+    private pCol = new Float32Array(POINTS_N * 3);
+    private pVel = new Float32Array(POINTS_N * 3);
+    private pLife = new Float32Array(POINTS_N);
+    private pMax = new Float32Array(POINTS_N).fill(1);
+    private pCursor = 0;
+    private pLive = false;
+    /** Delayed effects (secondary pops), in seconds. */
+    private later: { t: number; f: () => void }[] = [];
 
     constructor(scene: THREE.Scene) {
+        const pg = new THREE.BufferGeometry();
+        pg.setAttribute("position", new THREE.BufferAttribute(this.pPos, 3));
+        pg.setAttribute("color", new THREE.BufferAttribute(this.pCol, 3));
+        this.points = new THREE.Points(
+            pg,
+            new THREE.PointsMaterial({
+                size: 0.5,
+                vertexColors: true,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                toneMapped: false,
+            })
+        );
+        this.points.frustumCulled = false;
+        scene.add(this.points);
         const mat = () => new THREE.MeshBasicMaterial({ toneMapped: false });
         this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(), DEBRIS);
         this.ringMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(), RINGS * RING_CUBES);
@@ -85,7 +127,7 @@ export class Effects {
             scene.add(m);
         }
         for (let i = 0; i < DEBRIS; i++)
-            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3 });
+            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3, flat: 1 });
         this.flash = new THREE.PointLight(0xffb070, 0, 60, 1.6);
         scene.add(this.flash);
     }
@@ -94,7 +136,7 @@ export class Effects {
         // Reuse the oldest slot (a ring buffer): a pool full of live cubes just recycles.
         const i = this.cursor++ % DEBRIS;
         const p = this.parts[i];
-        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3 }, o);
+        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3, flat: 1 }, o);
         this.debris.setColorAt(i, colour);
         if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
         p.life = p.max;
@@ -135,6 +177,62 @@ export class Effects {
         this.ring(x, y, z, 0xffd890, 3.2 * scale);
         this.flashPower = Math.max(this.flashPower, 18 * scale);
         this.flash.position.set(x, y, z + 3);
+    }
+
+    /** n pixel sparks thrown out at up to `speed`, cooling white -> amber -> red as they slow. */
+    burst(x: number, y: number, z: number, n: number, speed: number) {
+        for (let k = 0; k < n; k++) {
+            const i = this.pCursor++ % POINTS_N;
+            const a = rnd(0, Math.PI * 2),
+                b = rnd(-1, 1),
+                sp = speed * Math.cbrt(Math.random()),
+                h = Math.sqrt(1 - b * b);
+            this.pPos.set([x, y, z], i * 3);
+            this.pVel.set([Math.cos(a) * h * sp, b * sp, Math.sin(a) * h * sp], i * 3);
+            this.pLife[i] = this.pMax[i] = rnd(0.45, 1.1);
+        }
+        this.pLive = true;
+    }
+
+    /**
+     * A fighter's death, voxel and particle mixed: the cube blast, a spray of pixel sparks, its wing
+     * panels tumbling off as flat slabs, a second, wider shockwave, and two smaller secondary pops a
+     * beat later as the fuel cells go.
+     */
+    fighterBlast(x: number, y: number, z: number, colour: number, scale = 1) {
+        this.blast(x, y, z, colour, scale * 1.15);
+        this.burst(x, y, z, Math.round(90 * scale), 16 * scale);
+        const hull = hdr(0x9aa2ad, 1.7);
+        for (let i = 0; i < 2 + Math.round(scale); i++) {
+            const a = rnd(0, Math.PI * 2);
+            this.emit(x, y, z, hull, {
+                vx: Math.cos(a) * rnd(5, 9),
+                vy: rnd(-2, 4),
+                vz: Math.sin(a) * rnd(3, 7),
+                max: rnd(1.1, 1.6),
+                size: rnd(0.7, 1.0) * scale,
+                flat: 0.14,
+                spin: rnd(-4, 4),
+                drag: 0.5,
+                grav: 2,
+            });
+        }
+        this.flashPower = Math.max(this.flashPower, 26 * scale);
+        for (const [t, k] of [
+            [0.13, 0.55],
+            [0.27, 0.4],
+        ]) {
+            const ox = rnd(-1.2, 1.2) * scale,
+                oy = rnd(-0.8, 0.8) * scale;
+            this.later.push({
+                t,
+                f: () => {
+                    this.blast(x + ox, y + oy, z, colour, scale * k);
+                    this.burst(x + ox, y + oy, z, Math.round(30 * scale), 10 * scale);
+                },
+            });
+        }
+        this.later.push({ t: 0.06, f: () => this.ring(x, y, z, 0xffffff, 5 * scale) });
     }
 
     sparks(x: number, y: number, z: number, colour: number, n = 6) {
@@ -225,7 +323,8 @@ export class Effects {
             const f = Math.max(0, p.life / p.max);
             d.position.set(p.x, p.y, p.z);
             d.rotation.set(p.rx + p.spin * (1 - f), p.ry + p.spin * 0.7 * (1 - f), 0);
-            d.scale.setScalar(Math.max(0.001, p.size * (0.25 + 0.75 * f)));
+            const s = Math.max(0.001, p.size * (0.25 + 0.75 * f));
+            d.scale.set(s, s * p.flat, s);
             d.updateMatrix();
             this.debris.setMatrixAt(i, d.matrix);
         }
@@ -253,11 +352,60 @@ export class Effects {
         this.rings = this.rings.filter((r) => r.life > 0);
         this.ringMesh.instanceMatrix.needsUpdate = true;
 
+        // Delayed pops.
+        if (this.later.length) {
+            for (const l of this.later) if ((l.t -= dt) <= 0) l.f();
+            this.later = this.later.filter((l) => l.t > 0);
+        }
+
+        // Pixel sparks: drag, a little gravity, and the cooling ramp (additive, so dark is gone).
+        if (this.pLive) {
+            let any = false;
+            const k = Math.exp(-2.2 * dt);
+            for (let i = 0; i < POINTS_N; i++) {
+                if (this.pLife[i] <= 0) continue;
+                const j = i * 3;
+                this.pLife[i] -= dt;
+                const t = Math.max(0, this.pLife[i] / this.pMax[i]);
+                this.pVel[j] *= k;
+                this.pVel[j + 1] = this.pVel[j + 1] * k - 2.5 * dt;
+                this.pVel[j + 2] *= k;
+                this.pPos[j] += this.pVel[j] * dt;
+                this.pPos[j + 1] += this.pVel[j + 1] * dt;
+                this.pPos[j + 2] += this.pVel[j + 2] * dt;
+                this.sparkColour(t);
+                this.pCol[j] = this.tmp.r;
+                this.pCol[j + 1] = this.tmp.g;
+                this.pCol[j + 2] = this.tmp.b;
+                any = true;
+            }
+            this.pLive = any;
+            this.points.geometry.attributes.position.needsUpdate = true;
+            this.points.geometry.attributes.color.needsUpdate = true;
+        }
+
         this.flashPower *= Math.exp(-dt * 7);
         this.flash.intensity = this.flashPower > 0.05 ? this.flashPower : 0;
     }
 
+    /** The spark ramp at life t (1 new .. 0 out), into this.tmp. */
+    private sparkColour(t: number) {
+        for (let i = 1; i < SPARK_RAMP.length; i++) {
+            const [t1, c1] = SPARK_RAMP[i];
+            if (t >= t1) {
+                const [t0, c0] = SPARK_RAMP[i - 1];
+                return this.tmp.copy(c1).lerp(c0, (t - t1) / (t0 - t1));
+            }
+        }
+        return this.tmp.setRGB(0, 0, 0);
+    }
+
     clear() {
+        this.pLife.fill(0);
+        this.pCol.fill(0);
+        this.points.geometry.attributes.color.needsUpdate = true;
+        this.pLive = false;
+        this.later = [];
         for (const p of this.parts) p.life = 0;
         this.rings = [];
         this.flashPower = 0;
@@ -265,6 +413,9 @@ export class Effects {
     }
 
     dispose(scene: THREE.Scene) {
+        scene.remove(this.points);
+        this.points.geometry.dispose();
+        (this.points.material as THREE.Material).dispose();
         for (const m of [this.debris, this.ringMesh]) {
             scene.remove(m);
             m.geometry.dispose();
