@@ -167,9 +167,15 @@ Every offset below is zero at both ends of its window, so each joins the plain c
   (capped at x1.5, so its radius stays well short of its distance) and sinks under the horizon; the
   surface rises 16 units to meet you; the camera lifts and looks down, banks through a gentle S, its
   field of view widens and the speed streaks surge mid-dive.
-- **Into the trench** (first run only, from 60 units before the entrance to 25 inside; a retry starts
-  part way in, so the dive would jump): the camera rises and looks down into the trench, the X-wing
-  pitches nose-down into it and pulls up level between the walls, with the same FOV and streak rush.
+- **Into the trench.** The trench is cut into the surface: its floor sits `TRENCH_DEPTH` (9.6, the
+  walls' height) below the plating. A second surface field (the rim, `SurfaceField(TRENCH_SLOT)`)
+  runs beyond the entrance with the slot left out and its two edges outlined in glow, flush with the
+  walls' tops, so the trench reads from afar as a channel through the plating. Before the entrance
+  the whole trench (and everything in it) is drawn `TRENCH_DEPTH` lower, so you look down into the
+  slot; from 5 before the entrance to 50 inside the ship drops in (the trench rises around it to its
+  game height, the plating rises above it, the nose pitches down then levels), every run, retries
+  too. From 30 before to 50 inside the camera lifts and looks down into the slot, with the FOV and
+  streak rush. Game coordinates never change, so collisions and the validator are untouched.
 - **Out of the Death Star** (the `boom` stage): the X-wing climbs out nose-up as the trench and
   surface drop 70 units away beneath it (`PULL_DROP` over `PULL_CLIMB`, 1.8 s); the station blows
   `PULL_DELAY` (0.7 s) after the hit, once you are climbing clear, with the explosion still reaching

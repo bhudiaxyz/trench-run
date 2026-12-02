@@ -20,6 +20,8 @@
  *   - setSector(sector): recolours panels and glow from the wave's sector.
  *   - update(scroll, ...): positions the scrolling groups, pulses the glow strips (the trench's turn
  *     red by `alarm` as the exhaust port nears).
+ *   - SurfaceField(gap): with a gap, the rim, the plating either side of the slot the trench is cut
+ *     into (TRENCH_SLOT, its edges outlined in glow); the trench floor is TRENCH_DEPTH below it.
  *   - SurfaceField.heightAt(x, z, scroll): the panel top there (contact shadow, bolt scorches).
  *
  * Highlights
