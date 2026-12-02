@@ -80,7 +80,7 @@ export class SurfaceField {
         // Cross lines every fourth row, and long lines every fourth column.
         const crossRows = Math.ceil(this.rows / 4);
         const longCols = Math.ceil(this.cols / 4);
-        this.lines = instanced(new THREE.BoxGeometry(1, 1, 1), this.lineMat, crossRows * 2 + longCols);
+        this.lines = instanced(new THREE.BoxGeometry(1, 1, 1), this.lineMat, crossRows * 2 + longCols + 2);
         this.greebles = instanced(new THREE.BoxGeometry(1, 1, 1), mat.clone(), n * 2);
         (this.greebles.material as THREE.MeshStandardMaterial).clippingPlanes = clip;
         const d = new THREE.Object3D();
@@ -194,6 +194,14 @@ export class SurfaceField {
             d.updateMatrix();
             this.lines.setMatrixAt(li++, d.matrix);
         }
+        // The slot's two edges, outlined in glow, so the cut reads from afar across the surface.
+        if (gap)
+            for (const side of [-1, 1]) {
+                d.position.set(side * (gap - 0.4), 0.1, 20 - (this.rows * CELL) / 2);
+                d.scale.set(0.26, 0.2, this.rows * CELL);
+                d.updateMatrix();
+                this.lines.setMatrixAt(li++, d.matrix);
+            }
         this.lines.count = li;
         this.greebles.count = gi;
         for (const m of [this.panels, this.windows, this.lines, this.greebles]) {
