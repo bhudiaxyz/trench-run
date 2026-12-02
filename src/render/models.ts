@@ -60,6 +60,7 @@ export type ModelId =
     | "bunker"
     | "tower"
     | "node"
+    | "pickup"
     | "wallgun"
     | "fireball";
 
@@ -655,6 +656,27 @@ export function nodeModel(): Character {
     };
 }
 
+/** A shield cell: a glowing core in the shield colour, inside a frame that turns. */
+export function pickupModel(): Character {
+    const glow = COLORS.torpedo;
+    const root = new THREE.Group();
+    const core = part(
+        sphereBoxes(0, 0, 0, 2.6, glow).map((b) => [b[0], b[1], b[2], b[3], b[4], b[5], glow, 2.4] as Box),
+        [0, 0, 0],
+        [0, 0, 0]
+    );
+    const bar = (x: number, y: number, w: number, h: number): Box => [x, y, -0.5, w, h, 1, glow, 1.6];
+    const frame = part([bar(-5, -5, 10, 1), bar(-5, 4, 10, 1), bar(-5, -4, 1, 8), bar(4, -4, 1, 8)], [0, 0, 0], [0, 0, 0]);
+    root.add(core, frame);
+    return {
+        group: root,
+        pose(s) {
+            frame.rotation.set(s.t * 1.3, s.t * 2.1, s.t * 0.7);
+            core.scale.setScalar(1 + 0.12 * Math.sin(s.t * 6));
+        },
+    };
+}
+
 export function wallgunModel(): Character {
     const { impHull, impDark, impLight } = COLORS;
     const root = new THREE.Group();
@@ -839,6 +861,7 @@ export const MODELS: Record<ModelId, () => Character> = {
     bunker: bunkerModel,
     tower: towerModel,
     node: nodeModel,
+    pickup: pickupModel,
     wallgun: wallgunModel,
     fireball: () => {
         const g = new THREE.Group();
@@ -881,6 +904,7 @@ export const CAST: CastEntry[] = [
     { id: "probe", name: "Seeker mine", side: "Hazard", blurb: "Floats in the trench and drifts toward your line. Shoot it or slip past. From wave 8.", scale: 2.0, yaw: 0.4 },
     { id: "bunker", name: "Artillery bunker", side: "Hazard", blurb: "Lobs fireballs from the surface. Skim low and shoot it. From wave 2.", scale: 1.0, yaw: 0.5, turn: true, y: -0.55 },
     { id: "tower", name: "Laser tower", side: "Hazard", blurb: "Rises to meet you on the surface. Destroy every turret for a bonus. From wave 3.", scale: 0.36, yaw: 0.5, turn: true, y: -1.1 },
+    { id: "pickup", name: "Shield cell", side: "Rebel", blurb: "Drifts through some dogfights from wave 2. Fly through it for a shield back, or points if your shields are full. Lasers pass through it.", scale: 1.6, yaw: 0.3 },
     { id: "node", name: "Power node", side: "Hazard", blurb: "A reactor pylon on the surface. Four hits bring it down, and the trench runs slower for the rest of the wave. From wave 5.", scale: 0.6, yaw: 0.5, y: -0.95 },
     { id: "wallgun", name: "Wall gun", side: "Hazard", blurb: "A cannon set into the trench wall. Shoot it before it finds you. From wave 3.", scale: 1.2, yaw: -0.6 },
     { id: "fireball", name: "Fireball", side: "Hazard", blurb: "Every enemy shot. Hit it with a laser and it pops for points.", scale: 2.0, yaw: 0 },

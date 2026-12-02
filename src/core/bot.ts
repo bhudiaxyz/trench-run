@@ -34,6 +34,9 @@ export function autopilot(g: Game): Input {
             if (e.kind === "tie" || e.kind === "interceptor" || e.kind === "bomber" || e.kind === "vader")
                 if (!best || e.z > best.z) best = e;
         if (best) ((tx = best.x), (ty = best.y));
+        // A shield cell close ahead beats chasing a fighter.
+        const cell = ahead(-45, -2).find((e) => e.kind === "pickup");
+        if (cell) ((tx = cell.x), (ty = cell.y));
     } else if (g.stage === "surface") {
         let best: Ent | undefined;
         for (const e of ahead(-90, -8))

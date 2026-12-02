@@ -10,6 +10,7 @@
  *   4. Shield rules: six shields, a hit costs one, a hit at zero ends the game; the bonus shield caps at six.
  *   5. The "Force" bonus: no lasers fired in the trench; a missed torpedo restarts the trench.
  *   6..10. Aim assist, the combo multiplier, near misses, the power node, wave modifiers.
+ *   11..12. Touch flight, shield cells.
  */
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, progress } from "../src/core/difficulty.ts";
@@ -72,6 +73,7 @@ function fly(n0: number, waves: number, opts: { force?: boolean; shoot?: boolean
     const events: Record<string, number> = {};
     g.onEvent = (e: GameEvent, d) => {
         events[e] = (events[e] ?? 0) + 1;
+        if (d.kind === "pickup") events.pickup = (events.pickup ?? 0) + 1;
         if (e === "stage" && d.stage && seen[seen.length - 1] !== d.stage) seen.push(d.stage);
     };
     let maxEnts = 0;
@@ -259,6 +261,45 @@ section("11. Touch flight answers faster and flies quicker");
         touch = settle(true);
     ok(touch.ticks < keys.ticks, `touch reaches 90% speed sooner (${touch.ticks} vs ${keys.ticks} ticks)`);
     ok(touch.top > VMAX_X * 0.9, "touch reaches speed");
+}
+
+section("12. Shield cells: some dogfights carry one; flying through it gives a shield back");
+{
+    let withCell = 0;
+    for (let n = 0; n < 120; n++) {
+        const p = waveFor(n).pickup;
+        if (n === 0) ok(p === null, "wave 1 has no shield cell");
+        if (!p) continue;
+        withCell++;
+        ok(p.t > 0 && p.t < waveFor(n).d.spaceSeconds, `wave ${n + 1} cell appears during the dogfight`);
+    }
+    ok(withCell > 20 && withCell < 80, `some waves, not all, carry a cell (${withCell} of 120)`);
+    const n = [...Array(120).keys()].find((k) => waveFor(k).pickup)!;
+    const take = (shields: number) => {
+        const g = new Game(n);
+        g.shields = shields;
+        g.ship.invuln = 1; // blinking after a hit: still collectable
+        const ev: string[] = [];
+        g.onEvent = (e) => ev.push(e);
+        g.ents = [];
+        inner(g).mk("pickup", g.ship.x, g.ship.y, -0.4, { r: 1.2 }).pz = -2;
+        g.update(TICK, idle);
+        return { g, ev };
+    };
+    const a = take(3);
+    ok(a.g.shields === 4 && a.ev.includes("shield"), `a cell gives a shield back (got ${a.g.shields})`);
+    const b = take(MAX_SHIELDS);
+    ok(b.g.shields === MAX_SHIELDS && b.g.score === POINTS.pickup, `full shields: points instead (score ${b.g.score})`);
+    const c = new Game(n);
+    c.ents = [];
+    const cell = inner(c).mk("pickup", c.ship.x, c.ship.y + 0.5, -30, { r: 1.2 });
+    const laser = inner(c).mk("laser", c.ship.x, c.ship.y + 0.5, -26, { vz: -125, r: 0.35, hp: 1 });
+    laser.pz = -20;
+    c.update(TICK, idle);
+    ok(!cell.dead, "lasers pass through a shield cell");
+    // The autopilot (it flies the attract mode) picks a wave's cell up.
+    const f = fly(n, 1);
+    ok((f.events.pickup ?? 0) === 1, `the autopilot collects the wave's cell (${f.events.pickup ?? 0})`);
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

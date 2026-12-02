@@ -310,7 +310,7 @@ function onEvent(e: GameEvent, d: EventData) {
     if (e === "kill" && d.value) at(`+${d.value}`);
     else if (e === "pop" && d.value) at(`+${d.value}`, "small");
     else if (e === "bonus") {
-        message(`All turrets destroyed +${d.value}`);
+        message(d.kind === "pickup" ? `Shields full +${d.value}` : `All turrets destroyed +${d.value}`);
         flash("bonus");
     } else if (e === "hit") {
         flash("hit");
@@ -328,7 +328,10 @@ function onEvent(e: GameEvent, d: EventData) {
     } else if (e === "force") {
         message(`You used the Force +${d.value}`, 2800);
     } else if (e === "clear") message(`Wave ${g.n + 1} complete +${d.value}`, BOOM_HOLD * 1000);
-    else if (e === "shield") message(g.shields >= 6 ? "Shields full" : "Bonus shield");
+    else if (e === "shield") {
+        message(d.kind === "pickup" ? "Shield cell: +1 shield" : g.shields >= 6 ? "Shields full" : "Bonus shield");
+        if (d.kind === "pickup") navigator.vibrate?.(40);
+    }
     else if (e === "miss") {
         message(d.value ? "You flew past the port" : "Torpedo hit the wall");
         flash("hit");

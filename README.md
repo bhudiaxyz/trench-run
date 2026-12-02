@@ -29,7 +29,8 @@ npm run dev        # http://localhost:5192/trench-run/
    green, fire the torpedo. A hit destroys the Death Star and awards a bonus shield, and after a short
    pause the next wave begins. A miss costs a shield and you fly the trench again.
 
-You have **six shields**; a hit with none left ends the run. **Use the Force:** hit the port without
+You have **six shields**; a hit with none left ends the run. From wave 2, some dogfights carry a
+glowing **shield cell**: fly through it to win a shield back (or points if you're full). **Use the Force:** hit the port without
 having fired a laser in the trench for a bonus. Quick kills build a **combo** of up to ×4 until you
 take a hit, and scraping past a trench obstacle scores a **close call**. From wave 10 some waves bring
 a twist: an ion storm that shortens your sight, an ace squadron of tougher fighters, or a barrage.

@@ -4,7 +4,8 @@
  * Purpose
  *   waveFor(n) returns everything the game needs for wave n: the dogfight's spawn schedule, the
  *   surface run's turrets and power node, the trench's obstacles and exhaust port, and the wave's
- *   modifier (from FIRST_MODIFIERS, seeded: ion storm, ace squadron or barrage, or none).
+ *   modifier (from FIRST_MODIFIERS, seeded: ion storm, ace squadron or barrage, or none), and on
+ *   some waves (from FIRST_PICKUPS, PICKUP_CHANCE) a shield cell in the dogfight.
  *   Generation is seeded, so a wave is the same on every visit and machine (the technique of Mayhem Miner's cavern generator).
  *
  * Operations
@@ -31,6 +32,8 @@ import {
     FIRST_GATES,
     FIRST_INTERCEPTORS,
     FIRST_MODIFIERS,
+    FIRST_PICKUPS,
+    PICKUP_CHANCE,
     FIRST_NODES,
     FIRST_PILLARS,
     FIRST_SURFACE,
@@ -91,6 +94,9 @@ export interface Wave {
     trench: { items: TrenchItem[]; port: { x: number; y: number }; length: number };
     message: string[];
     mod: Modifier | null;
+    /** A shield cell in the dogfight (some waves, from FIRST_PICKUPS): when it appears (seconds into
+     *  the fight) and where it crosses the ship's plane. */
+    pickup: { t: number; x: number; y: number } | null;
 }
 
 /** Trench inner wall: the walls sit at ±TRENCH_HALF, the ship is held inside ±BOUNDS.trench.x. */
@@ -300,6 +306,12 @@ export function waveFor(n: number): Wave {
     const mod = n + 1 >= FIRST_MODIFIERS && mr() < 0.6 ? MODIFIERS[Math.floor(mr() * MODIFIERS.length)] : null;
     const base = difficulty(n);
     const d = mod === "barrage" ? { ...base, fireEvery: base.fireEvery * 0.8 } : base;
+    // Its own stream, so adding it changed nothing else a wave generates.
+    const pr = rng(seed + 97);
+    const pickup =
+        n + 1 >= FIRST_PICKUPS && pr() < PICKUP_CHANCE
+            ? { t: d.spaceSeconds * between(pr, 0.35, 0.7), x: between(pr, -6, 6), y: between(pr, 2, 6) }
+            : null;
     w = {
         n,
         name: waveName(n),
@@ -309,6 +321,7 @@ export function waveFor(n: number): Wave {
         trench: buildTrench(n, d, seed + 77),
         message: approachMessage(n),
         mod,
+        pickup,
     };
     memo.set(n, w);
     return w;

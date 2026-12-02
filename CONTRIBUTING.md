@@ -132,6 +132,14 @@ once. **Power node:** four hits, not a turret (it doesn't count toward the all-t
 destroying it sets `nodeDown`, and that wave's trench (and miss and boom) run at `NODE_SLOW` (0.85).
 A slower trench gives the ship more time, so every validated route stays flyable.
 
+**Shield cells.** From wave 2 (`FIRST_PICKUPS`) a seeded 40% of waves (`PICKUP_CHANCE`, on its own
+random stream so nothing else a wave generates changed) carry one shield cell (`Wave.pickup`): it
+appears 35-70% of the way through the dogfight at a reachable spot and drifts in at `PICKUP_SPEED`
+(30) with a gentle bob. Flying through it (within `PICKUP_R` 1.2 of the ship's radius) gives a
+shield back, to the six maximum, or `POINTS.pickup` (2,500) when full. It is collected even while
+the ship blinks after a hit, lasers pass through it, and it is gone when the dogfight ends. The
+autopilot goes for one close ahead, so the attract mode shows it.
+
 **Aim assist** (`Game.assist`, 0..1): when a target (fighter, turret, node, wall gun or mine) sits
 within `ASSIST_CONE` (0.09, as |offset| / distance) of the ship's line, between 6 and 110 ahead, each
 bolt gets a sideways velocity toward where it will meet the target, scaled by `assist x (1 - 0.5 x
@@ -159,7 +167,12 @@ hits and blasts. The Governor steps quality down at runtime (resolution, bloom, 
 
 **Distance fade.** The fog is near-black (the sector's ground tint x 0.12) from `FADE_NEAR` (18) to
 `FADE_FAR` (210): an enemy at the spawn distance shows at about a quarter of its brightness and
-brightens as it closes. The sky, planet and Death Star opt out of fog.
+brightens as it closes. The sky, planet and Death Star opt out of fog. Over the Death Star's surface
+and in its trench the fade is deeper (`DEEP_NEAR` 6 to `DEEP_FAR` 150), so distant plating, walls and
+obstacles sit darker and brighten steadily as they close on the ship. It eases in over about a
+second as the plating arrives on the approach, and back out as the ship climbs clear after the port
+hit, so the explosion reads in open space; ion storms keep their shorter sight on top (70% of
+`ION_FAR`).
 
 **Dives and the pull-out** (view-only: the Game's ship, rules and stage timings are untouched).
 Every offset below is zero at both ends of its window, so each joins the plain chase camera seamlessly.

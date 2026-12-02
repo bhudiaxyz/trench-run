@@ -44,6 +44,9 @@ export const FIRST_BOMBERS = 6;
 export const FIRST_MINES = 8;
 export const FIRST_NODES = 5; // a power node on the surface run
 export const FIRST_MODIFIERS = 10; // seeded wave modifiers (ion storm, ace squadron, barrage)
+export const FIRST_PICKUPS = 2; // a shield cell drifts through some dogfights (PICKUP_CHANCE)
+/** The share of waves (from FIRST_PICKUPS) whose dogfight carries a shield cell. */
+export const PICKUP_CHANCE = 0.4;
 
 export interface Difficulty {
     /** Seconds of dogfight before the Death Star comes into range. */

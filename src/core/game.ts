@@ -38,6 +38,9 @@
  *     assist    Aim assist (touch default): bolts bend toward the nearest target in ASSIST_CONE,
  *               weaker as waves progress.
  *     mods      From wave 10 a seeded modifier may apply (world/waves.ts): aces take one more hit.
+ *     pickup    Some dogfights (world/waves.ts PICKUP_CHANCE, from wave 2) carry a shield cell that
+ *               drifts in; flying through it gives a shield back (to MAX_SHIELDS), or POINTS.pickup
+ *               when full. Lasers pass through it, and it can be collected while blinking.
  *
  * Highlights
  *   - World units: the ship's plane is z = 0 and the world rushes toward it along +z; things spawn at
@@ -67,7 +70,8 @@ export type EntKind =
     | "gate"
     | "pillar"
     | "mine"
-    | "port";
+    | "port"
+    | "pickup";
 
 export type GameEvent =
     | "laser"
@@ -166,6 +170,9 @@ export const COMBO_STEP = 3;
 export const COMBO_MAX = 4;
 /** Clearance (beyond the hit test) within which passing a trench obstacle is a near miss. */
 export const NEAR_MARGIN = 0.9;
+/** Shield cells: their pickup radius, and how fast they drift in (units per second). */
+export const PICKUP_R = 1.2;
+export const PICKUP_SPEED = 30;
 /** Aim assist cone: a target within this slope of the ship's line (|dx| / distance) draws the lasers. */
 export const ASSIST_CONE = 0.09;
 export const POINTS = {
@@ -184,6 +191,8 @@ export const POINTS = {
     force: 10000,
     turrets: 10000,
     wave: 2500,
+    /** A shield cell collected with the shields already full. */
+    pickup: 2500,
 };
 
 const SPAWN_Z = -150;
@@ -279,6 +288,7 @@ export class Game {
     private cleared = false;
     private chain = 0;
     private chainT = 0;
+    private pickupSpawned = false;
 
     constructor(n = 0, opts: GameOpts = {}) {
         this.demo = !!opts.demo;
@@ -303,6 +313,7 @@ export class Game {
         this.force = true;
         this.lock = false;
         this.nodeDown = false;
+        this.pickupSpawned = false;
         this.chain = 0;
         this.combo = 1;
         this.entryZ = -TRENCH_ENTRY;
@@ -319,7 +330,7 @@ export class Game {
         this.cleared = false;
         this.stageDist = 0;
         // Fireballs do not follow you from one stage to the next.
-        this.ents = this.ents.filter((e) => e.kind !== "fireball" && !isEnemy(e.kind));
+        this.ents = this.ents.filter((e) => e.kind !== "fireball" && e.kind !== "pickup" && !isEnemy(e.kind));
         if (s === "surface") this.startSurface();
         if (s === "trench") {
             // A retry after a miss starts the whole trench again: clear what is left of the last attempt.
@@ -583,6 +594,11 @@ export class Game {
             while (this.spawned < W.groups.length && W.groups[this.spawned].t <= this.stageT) {
                 this.spawnGroup(W.groups[this.spawned++]);
             }
+            // The wave's shield cell, once, when its time comes.
+            if (W.pickup && !this.pickupSpawned && this.stageT >= W.pickup.t) {
+                this.pickupSpawned = true;
+                this.mk("pickup", W.pickup.x, W.pickup.y, SPAWN_Z, { r: PICKUP_R, ay: W.pickup.y, ph: this.r() * 6.28 });
+            }
             if (this.stageT >= W.d.spaceSeconds) {
                 for (const e of this.ents) if (isEnemy(e.kind)) (e.mode = 3), (e.vz = -45);
                 this.setStage("approach");
@@ -665,6 +681,12 @@ export class Game {
                     e.dead = true;
                     if (this.stage === "surface") this.emit("impact", e.x, 0, e.z);
                 } else if (e.z < -175) e.dead = true;
+                continue;
+            }
+            if (e.kind === "pickup") {
+                // Drifts in at its own pace (nothing rides the world in space) with a gentle bob.
+                e.z += PICKUP_SPEED * TICK;
+                e.y = e.ay + Math.sin(e.t * 2.2 + e.ph) * 0.35;
                 continue;
             }
             if (e.kind === "torpedo") {
@@ -838,7 +860,8 @@ export class Game {
         const lasers = this.ents.filter((e) => e.kind === "laser" && !e.dead);
         for (const L of lasers) {
             for (const T of this.ents) {
-                if (T.dead || T.kind === "laser" || T.kind === "torpedo" || T.kind === "port") continue;
+                // Shield cells aren't targets: your own fire would rob you of them.
+                if (T.dead || T.kind === "laser" || T.kind === "torpedo" || T.kind === "port" || T.kind === "pickup") continue;
                 if (isObstacle(T.kind)) {
                     // Bars, gates and pillars stop shots (with a spark).
                     if (L.pz + THICK >= T.z && L.z - THICK <= T.z && blocks(T, L.x, L.y, 0.1)) {
@@ -874,10 +897,18 @@ export class Game {
             }
         }
 
+        // Shield cells: collected on contact, even while blinking after a hit.
+        for (const e of this.ents) {
+            if (e.kind !== "pickup" || e.dead) continue;
+            if (!(e.pz - THICK <= 0 && e.z + THICK >= 0) && !(e.z - THICK <= 0 && e.pz + THICK >= 0)) continue;
+            if (Math.hypot(s.x - e.x, s.y - e.y) < SHIP_R + e.r) this.collect(e);
+        }
+
         if (this.ship.invuln > 0 && !this.god) return;
         // The ship against everything that crosses its plane.
         for (const e of this.ents) {
-            if (e.dead || e.kind === "laser" || e.kind === "torpedo" || e.kind === "port" || e.kind === "wallgun") continue;
+            if (e.dead || e.kind === "laser" || e.kind === "torpedo" || e.kind === "port" || e.kind === "wallgun" || e.kind === "pickup")
+                continue;
             if (!(e.pz - THICK <= 0 && e.z + THICK >= 0) && !(e.z - THICK <= 0 && e.pz + THICK >= 0)) continue;
             let hit = false;
             if (e.kind === "fireball") {
@@ -931,6 +962,19 @@ export class Game {
         }
         const y = e.kind === "tower" ? TOWER_H * 0.5 : e.kind === "node" ? NODE_H * 0.5 : 0;
         this.emit("kill", e.x, e.y + y, e.z, { kind: e.kind, value: pts });
+    }
+
+    /** A shield cell: a shield back (to MAX_SHIELDS), or points if the shields are already full. */
+    private collect(e: Ent) {
+        e.dead = true;
+        const s = this.ship;
+        if (this.shields < MAX_SHIELDS) {
+            this.shields++;
+            this.emit("shield", e.x, e.y, e.z, { value: this.shields, kind: "pickup" });
+        } else {
+            this.addScore(POINTS.pickup);
+            this.emit("bonus", s.x, s.y, 0, { value: POINTS.pickup, kind: "pickup" });
+        }
     }
 
     /** A kill extends the chain; every COMBO_STEP kills in it raise the multiplier. */

@@ -29,7 +29,8 @@
  *     surface, wall-gun muzzle flares, trench strips that strobe red as the port nears, and smoke
  *     and sparks from a ship down to two shields or fewer. Ion storm waves pull the fog in.
  *   - Distance fade: a near-black fog (FADE_NEAR..FADE_FAR), so the far play field is dim and
- *     brightens as it closes in. The sky, planet and Death Star opt out of fog.
+ *     brightens as it closes in; deeper (DEEP_NEAR..DEEP_FAR) over the surface and in the trench,
+ *     eased between stages. The sky, planet and Death Star opt out of fog.
  *   - The chase camera looks straight down -z and follows the ship across only by FOLLOW_X, so the
  *     level (the trench's vanishing point) stays centred in portrait and landscape.
  *   - Models are pooled by kind; per-obstacle models (gates, catwalks, pillars, the port) are built
@@ -72,6 +73,10 @@ const MAX_SHOTS = 64;
 /** Fog range: full brightness nearer than FADE_NEAR, about a quarter at the spawn distance (~160). */
 const FADE_NEAR = 18;
 const FADE_FAR = 210;
+/** Over the Death Star's surface and in its trench the fade is deeper: distant plating, walls and
+ *  obstacles sit darker and brighten steadily as they close on the ship. */
+const DEEP_NEAR = 6;
+const DEEP_FAR = 150;
 /** How far the chase camera follows the ship across. Low keeps the level centred; reframe() sizes the
  *  view so a ship at the edge of the flight box (x = 9) still fits: 9 * (1 - FOLLOW_X) + 1.2 <= 7.4 (needHalfW). */
 const FOLLOW_X = 0.35;
@@ -86,9 +91,11 @@ const SCALE: Partial<Record<EntKind, [number, number, number]>> = {
     bunker: [1.6, 1, 1.6],
     tower: [1.6, 1, 1.6],
     node: [1.3, 1, 1.3],
+    // Its frame then spans about 2.5 units, close to the 2-unit catch radius (PICKUP_R + the ship's).
+    pickup: [2, 2, 2],
     wallgun: [1.3, 1.3, 1.3],
 };
-const POOLED: EntKind[] = ["tie", "interceptor", "bomber", "vader", "mine", "bunker", "tower", "node", "wallgun"];
+const POOLED: EntKind[] = ["tie", "interceptor", "bomber", "vader", "mine", "bunker", "tower", "node", "pickup", "wallgun"];
 /** Entity kinds whose model has another name. */
 const MODEL_OF: Partial<Record<EntKind, ModelId>> = { mine: "probe" };
 const BLAST_COLOR: Partial<Record<EntKind, number>> = {
@@ -340,6 +347,10 @@ export class View {
     private diveRush = 0;
     /** The pull-out: how far the terrain has dropped below the climbing ship (boom stage). */
     private pullDrop = 0;
+    /** This wave is an ion storm (shorter sight). */
+    private ion = false;
+    /** 0 (space's fade) .. 1 (the deeper surface and trench fade), eased between stages. */
+    private deep = 0;
     /** Vertical offsets for the trench (and everything in it) and for the plating it is cut into. */
     private trenchY = 0;
     private plateY = 0;
@@ -411,8 +422,8 @@ export class View {
         this.sun.color.setHex(s.sun);
         const fog = this.scene.fog as THREE.Fog;
         fog.color.setHex(s.ground).multiplyScalar(0.12);
-        // An ion storm: the fog closes in and takes on a faint charge of the sector's glow.
-        fog.far = ion ? ION_FAR : FADE_FAR;
+        // An ion storm: the fog closes in (syncBackdrop) and takes on a faint charge of the sector's glow.
+        this.ion = ion;
         if (ion) fog.color.lerp(new THREE.Color(s.glow), 0.06);
         this.dust.setColor(s.star);
         // Far scenery: a planet off to one side, the Death Star on the other.
@@ -452,7 +463,10 @@ export class View {
         else if (e === "hit") {
             this.shake = 0.7;
             fx.sparks(game.ship.x, game.ship.y, 0, COLORS.warn, 14);
-        } else if (e === "shield") fx.ring(game.ship.x, game.ship.y, 0, COLORS.torpedo, 2.5);
+        } else if (e === "shield" || (e === "bonus" && d.kind === "pickup")) {
+            fx.ring(game.ship.x, game.ship.y, 0, COLORS.torpedo, 2.5);
+            if (d.kind === "pickup") fx.sparks(d.x, d.y, d.z, COLORS.torpedo, 14); // the cell bursts as you take it
+        }
         else if (e === "port") {
             fx.blast(d.x, d.y, d.z, COLORS.port, 3.6);
             fx.ring(d.x, d.y, d.z, 0xffffff, 6);
@@ -643,6 +657,8 @@ export class View {
                 g.rotation.y = Math.PI;
                 base.roll = clamp((e.x - e.px) * 3.2, -0.8, 0.8);
                 base.pitch = clamp((e.y - e.py) * -1.5, -0.4, 0.4);
+            } else if (e.kind === "pickup") {
+                g.position.y = y;
             } else if (e.kind === "mine") {
                 g.position.y = y + this.trenchY;
             } else if (e.kind === "bunker") {
@@ -846,6 +862,17 @@ export class View {
         // On the approach the streaks surge mid-dive (a rush of speed), then settle to the surface run.
         const flying = game.stage === "space" ? 34 : game.speed + this.diveRush;
         this.dust.update(flying, dt);
+
+        // Distance fade: deeper over the surface and in the trench (it eases in as the plating arrives
+        // on the approach, and back out as the ship climbs clear after the port hit, so the explosion
+        // reads in open space). Ion storms keep their shorter sight on top.
+        const overStation =
+            stage === "surface" || stage === "trench" || stage === "miss" || (stage === "approach" && this.approachU > 0.78);
+        const deepTarget = overStation && this.pullDrop < PULL_DROP * 0.5 ? 1 : 0;
+        this.deep += (deepTarget - this.deep) * blend(dt || 0.016, 2.5);
+        const fog = this.scene.fog as THREE.Fog;
+        fog.near = lerp(FADE_NEAR, DEEP_NEAR, this.deep);
+        fog.far = lerp(this.ion ? ION_FAR : FADE_FAR, this.ion ? ION_FAR * 0.7 : DEEP_FAR, this.deep);
         this.hemi.intensity = stage === "trench" ? 1.1 : 1.5;
     }
 
