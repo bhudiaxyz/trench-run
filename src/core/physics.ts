@@ -66,8 +66,8 @@ const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi 
 /** Touch play: a thumb on a small stick can't feather like a key or a pad, so the ship answers
  *  faster (ACCEL_TOUCH) and flies a little quicker (TOUCH_SPEED). The validator assumes 72% of the
  *  keyboard top speed, so the faster profile never makes a trench harder to prove. */
-export const ACCEL_TOUCH = 16;
-export const TOUCH_SPEED = 1.12;
+export const ACCEL_TOUCH = 26;
+export const TOUCH_SPEED = 1.3;
 const K = 1 - Math.exp(-TICK * ACCEL);
 const K_TOUCH = 1 - Math.exp(-TICK * ACCEL_TOUCH);
 

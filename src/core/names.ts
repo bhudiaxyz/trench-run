@@ -4,7 +4,8 @@
  * Purpose
  *   Gives every wave a place to be ("Cinder Reach") and the approach a message, as in the 1983
  *   arcade game: its yellow grid lines spell "May the Force be with you" on odd-numbered waves
- *   and the developers' names on even ones. Here the even waves carry short crew lines instead.
+ *   and the developers' names on even ones. Here the even waves carry short pilot's lines in the
+ *   spirit of the films instead.
  *
  * Operations
  *   - waveName(n): an adjective and a deep-space noun from the seeded stream, stable per wave.
@@ -56,17 +57,18 @@ export function waveName(n: number): string {
     return `${ADJ[Math.floor(r() * ADJ.length)]} ${NOUN[Math.floor(r() * NOUN.length)]}`;
 }
 
-/** Odd-numbered waves (1, 3, 5 …) get the classic line; even ones get a crew credit. */
+/** Odd-numbered waves (1, 3, 5 …) get the classic line; even ones a pilot's line. */
 const FORCE = ["MAY THE FORCE", "BE WITH YOU"];
-const CREDITS: string[][] = [
+const PILOT_LINES: string[][] = [
+    // Letters and spaces only (the voxel font has no digits), up to about 15 a line so phones fit them.
     ["RED FIVE", "STANDING BY"],
-    ["BUILT WITH", "THREE JS"],
-    ["PIP AND BLIP", "FLY AGAIN"],
-    ["VOXELS ALL", "THE WAY DOWN"],
-    ["HOMAGE TO", "THE 1983 ARCADE"],
+    ["USE THE FORCE", "LET GO"],
+    ["A BAD FEELING", "ABOUT THIS"],
+    ["TRUST YOUR", "FEELINGS"],
+    ["ALMOST THERE", "HOLD STEADY"],
     ["STAY ON", "TARGET"],
 ];
 
 export function approachMessage(n: number): string[] {
-    return n % 2 === 0 ? FORCE : CREDITS[Math.floor(n / 2) % CREDITS.length];
+    return n % 2 === 0 ? FORCE : PILOT_LINES[Math.floor(n / 2) % PILOT_LINES.length];
 }

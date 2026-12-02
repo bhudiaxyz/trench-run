@@ -11,7 +11,7 @@
  *     space     A dogfight with TIE fighters and the Dark Lord. You must survive a set time, by
  *               dodging or shooting. Enemy fire is fireballs, which can be shot down.
  *     approach  The Death Star looms; its grid lines spell "May the Force be with you" (odd waves)
- *               or a crew line (even waves).
+ *               or a pilot's line (even waves).
  *     surface   Fly across the Death Star. Omitted in wave 1; bunkers shoot at you in wave 2; laser
  *               towers rise to meet you from wave 3. Destroying every turret earns a bonus.
  *     trench    Fly the trench and fire a proton torpedo at the exhaust port. A hit destroys the

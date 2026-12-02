@@ -27,7 +27,7 @@ browser, with no Lucasfilm assets.
 | 1983 game | Trench Run |
 | --- | --- |
 | **Space (dogfight).** Survive a set time against TIE fighters and Darth Vader. Enemy fire is fireballs; you can shoot them. | Stage `space`: timed (26 to 44 s by wave). TIE fighters, from wave 4 interceptors, from wave 6 bombers, and the Dark Lord (4 hits) with two wingmen mid-fight. Fireballs are shootable. |
-| **Approach.** The Death Star's grid spells "MAY THE FORCE BE WITH YOU" (odd waves) or the developers' names (even waves). | Stage `approach`: the Death Star looms, voxel letters spell the message (odd waves the classic line, even waves a crew line), the surface rises under you. |
+| **Approach.** The Death Star's grid spells "MAY THE FORCE BE WITH YOU" (odd waves) or the developers' names (even waves). | Stage `approach`: the Death Star looms, voxel letters spell the message (odd waves the classic line, even waves a pilot's line in the spirit of the films), and you dive onto its equator as the surface plating materialises over it. |
 | **Surface.** Omitted in wave 1. Wave 2: artillery bunkers. Wave 3 on: laser towers that rise. Bonus for destroying every turret. | Stage `surface`, as described, and a 10,000-point bonus for destroying every turret. Lasers dive to the ground so ground targets are hittable from any height. |
 | **Trench.** Obstacles from wave 2, more later. Fire a proton torpedo at the exhaust port. A hit destroys the Death Star and awards a bonus shield (max six). A miss loses a shield and the trench is flown again. "Use the Force": hit without having fired. | Stage `trench`: catwalks from wave 2, wall guns from 3, gates from 4, pillars from 6, seeker mines from 8. Torpedo lock brackets. Hit: bonus shield, 25,000 points, and 10,000 more for the Force. Miss: stage `miss`, a shield lost, trench restarts. |
 | **Six shields.** A hit with none left ends the game. | The same. Pips in the HUD; a hit at zero ends the run. |
@@ -76,9 +76,10 @@ by `game.alpha`, so play is identical on any refresh rate.
 The ship flies on a flat plane: x across, y up, z = 0. The world rushes toward it along +z; things spawn at
 negative z (about -150 for enemies, farther for ground and trench things). The input is two analog axes;
 velocity eases toward `input * VMAX` (10 across, 8 up), so a nudge is a nudge and a push is quick.
-On touch screens the ship answers faster (`ACCEL_TOUCH` 16 against 9) and flies 12% quicker
-(`TOUCH_SPEED`): a thumb on a small stick can't feather like a key. The validator assumes 72% of
-the keyboard speed, so the touch profile never makes a trench harder to prove.
+On touch screens the ship answers much faster (`ACCEL_TOUCH` 26 against 9: 90% of the target speed
+in about 0.09 s) and flies 30% quicker (`TOUCH_SPEED`), and the stick reaches full speed at 45% of
+its travel (`FULL` in `player/input.ts`): a thumb on a small stick can't feather like a key. The
+validator assumes 72% of the keyboard speed, so the touch profile never makes a trench harder to prove.
 The flight box is `x in +-9, y in 0.8..7.2` in the open, narrowing to `+-4.4` once the trench walls
 close round (`Game.boundX`, eased, starting 70 units before the entrance). The camera sits behind
 (chase) or at the canopy (cockpit) and widens its field of view on tall screens so the whole box fits.
@@ -163,10 +164,17 @@ brightens as it closes. The sky, planet and Death Star opt out of fog.
 **Dives and the pull-out** (view-only: the Game's ship, rules and stage timings are untouched).
 Every offset below is zero at both ends of its window, so each joins the plain chase camera seamlessly.
 
-- **Onto the surface** (the approach, `approachU` 0..1): the Death Star grows as you close in
-  (capped at x1.5, so its radius stays well short of its distance) and sinks under the horizon; the
-  surface rises 16 units to meet you; the camera lifts and looks down, banks through a gentle S, its
-  field of view widens and the speed streaks surge mid-dive.
+- **Onto the surface** (the approach, `approachU` 0..1), one continuous move rather than a crossfade:
+  the Death Star swings from the sky to dead ahead and below while it grows (to x3.2), its top
+  settling just under the horizon by 75% of the way, so you dive at it and level out over it; it
+  brightens toward the plating's tone as it fills the view. It also rolls a quarter turn, so its
+  equatorial trench stands upright and runs over the top you dive onto, straight ahead of the ship:
+  you arrive on the equator, along the line the trench run will follow. The station finishes growing
+  by 85% of the way. Only once it fills the view (from 78%) does the surface plating sweep in, quickly,
+  from the horizon toward you along the equator, just above the station's top, reading as its
+  close-up; it covers the station entirely by 92%, so it is gone with no pop. The camera lifts and
+  looks down, banks through a gentle S, zooms in (the field of view narrows) and the speed streaks
+  surge mid-dive.
 - **Into the trench.** The trench is cut into the surface: its floor sits `TRENCH_DEPTH` (9.6, the
   walls' height) below the plating. A second surface field (the rim, `SurfaceField(TRENCH_SLOT)`)
   runs beyond the entrance with the slot left out and its two edges outlined in glow, flush with the
@@ -218,23 +226,27 @@ fireball, and the catwalk, gate, pillar and exhaust port.
 
 `SpaceSky`: a camera-following sphere with the fBm nebula and Milky Way shader, sampled on a coarse
 direction grid and posterised, so every patch and star is a chunky pixel. The nebula is drawn at
-`NEBULA_K` (0.075 in linear light: through ACES's toe, about 19% of its undimmed brightness on
-screen, 30% of the earlier 0.35), so it stays a faint texture behind play. Stars are sparse
+`NEBULA_K` (0.083 in linear light: through ACES's toe, about 20% of its undimmed brightness on
+screen, 33% of the earlier 0.35), so it stays a faint texture behind play. Stars are sparse
 (`STAR_RATE`, 0.475% of sky cells) and drawn at `STAR_K` (0.254 linear, about 70% on screen, since
 ACES compresses highlights), so TIE fighters don't hide among them. The faintest (most distant)
 stars are cut by a further `FAR_STAR_K` (0.401 linear, half as bright on screen), easing back to
-full for the brightest, which gives the star field depth. The planet body is drawn at `PLANET_K`
-(0.116, about 22% of its undimmed on-screen brightness) and its ring at `RING_K` (0.204, 40%); the speed streaks at
-`DUST_OPACITY` (0.186, about 52% of the earlier 0.7).
+full for the brightest, which gives the star field depth. The planet and its ring are drawn at a
+fixed mean luminance (`PLANET_LUM`, 0.01 linear), whatever the sector's colours: each sector's
+multiplier is that over its own mean, so a pale Saturn is cut more than a dark Neptune and its ring
+matches its body. The speed streaks are at `DUST_OPACITY` (0.186, about 52% of the earlier 0.7).
 
 **The galaxy.** A spiral galaxy sits up and left of the Death Star (`GAL_DIR`, `GAL_SIZE`), drawn in
 the sky shader on the nebula's coarse grid so it is voxels too: a tilted disc with two log-spiral
-arms, a warm core and clumpy clusters, posterised, at `GAL_K` (dull). It is the nebula's light
-source: clouds within about 30 degrees of it are brightened (by up to `GAL_LIGHT`) and warmed by its
+arms, a warm core and clumpy clusters, posterised, at `GAL_K` (0.04: about the nebula's level). It is
+the nebula's light source: clouds within about 30 degrees of it are brightened (by up to `GAL_LIGHT`,
+0.8) and warmed by its
 light, falling off with angle, and clouds in front of it cut dark dust lanes across its disc.
 
-**Keep the backdrop dull.** Every backdrop item stays dim so play objects read against it. A
-percentage cut is meant on screen: the frame goes through ACES (exposure 1.05) and sRGB, whose toe
+**Keep the backdrop dull.** Every backdrop item stays dim so play objects read against it, in a
+fixed order, brightest first: the Death Star, then the planet and its ring, then the nebula and the
+galaxy. Measured on screen in the wave 1, 2 and 5 dogfights (mean sRGB): Death Star about 24-41,
+planet 16-30, nebula and galaxy 13-23. A percentage cut is meant on screen: the frame goes through ACES (exposure 1.05) and sRGB, whose toe
 crushes low values and shoulder compresses highlights, so each constant above was solved through
 that curve rather than scaled linearly. `VoxelPlanet`
 and `DeathStar` are instanced cube shells (unlit, sun term baked in). The planet has latitude bands and

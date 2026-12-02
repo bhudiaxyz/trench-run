@@ -18,7 +18,7 @@
  * Highlights
  *   - Mapped keys preventDefault, so Space and the arrows never scroll the page or press a focused button.
  *   - The stick is analog, with a small radial dead zone: a nudge is a nudge, and full speed comes at
- *     60% of its travel. Keys and pad d-pad are full speed.
+ *     45% of its travel. Keys and pad d-pad are full speed.
  *
  * See also: core/physics.ts (Input), main.ts (pause / menu keys), index.html (#touch); CONTRIBUTING.md "9. Input".
  */
@@ -44,8 +44,8 @@ const touches: Record<Btn, Set<number>> = { fire: new Set(), torpedo: new Set() 
 let stickX = 0,
     stickY = 0;
 /** Stick push (0..1 of its radius) where movement starts, and where it reaches full speed. */
-const DEAD = 0.1;
-const FULL = 0.6;
+const DEAD = 0.07;
+const FULL = 0.45;
 
 export const KEYS: Record<string, Dir | Btn> = {
     ArrowLeft: "left",

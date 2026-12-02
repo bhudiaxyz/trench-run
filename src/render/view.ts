@@ -116,6 +116,8 @@ const BLAST_SCALE: Partial<Record<EntKind, number>> = {
 };
 /** The pull-out after the port hit: the terrain drops PULL_DROP below the ship over PULL_CLIMB
  *  seconds (the ship climbing out of the trench), and the station blows PULL_DELAY seconds in. */
+/** The Death Star's radius at scale 1 (22 voxels of 3 units). */
+const DS_RADIUS = 66;
 const PULL_DROP = 70;
 const PULL_CLIMB = 1.8;
 const PULL_DELAY = 0.7;
@@ -733,7 +735,8 @@ export class View {
         this.plateY = inTrenchStage ? TRENCH_DEPTH * p - this.pullDrop : 0;
         this.diveLift = 2.4 * bump + 3 * tb + 1.5 * watch;
         this.diveLook = 7 * bump + 9 * tb - 6 * watch;
-        this.diveFov = 9 * bump + 7 * tb + 4 * watch;
+        // The approach zooms in toward the surface (narrower); the trench dive and the pull-out widen.
+        this.diveFov = -8 * bump + 7 * tb + 4 * watch;
         this.diveRoll = 0.1 * Math.sin(2 * Math.PI * this.approachU);
         // Nose down as it drops into the slot, then level; nose up as it climbs out.
         this.divePitch = -0.45 * Math.sin(Math.PI * p) + 0.45 * Math.sin(Math.PI * climb);
@@ -753,15 +756,26 @@ export class View {
             dsVisible = true;
             const p = clamp(frac / game.wave.d.spaceSeconds, 0, 1);
             ds.position.set(-70, 42, lerp(-420, -360, p));
+            this.deathStar.setBrightness(1);
         } else if (stage === "approach") {
             dsVisible = true;
+            // One continuous move rather than a crossfade: the station swings from the sky to dead ahead
+            // and below while it grows, its top settling just under the horizon, so you dive at it and
+            // level out over it. The surface plating then sweeps in from the horizon just above its top
+            // (below), reading as its close-up, and covers it entirely by the end: no pop at the cut.
             const u = clamp(frac / APPROACH_SECONDS, 0, 1);
-            const sink = clamp((u - 0.62) / 0.38, 0, 1);
-            ds.position.set(lerp(-70, -20, u), lerp(42, 30, u) - sink * sink * 210, lerp(-360, -150, u));
-            // It grows as you close in (eased), as well as nearing, so it fills the sky before it sinks.
-            // Capped at x1.5: its radius (66) x 1.5 stays well short of its nearest distance (150), so
-            // the camera never ends up inside it.
-            ds.scale.setScalar(1 + 0.5 * u * u * (3 - 2 * u));
+            const grow = smooth(0.15, 0.85, u),
+                settle = smooth(0.1, 0.75, u);
+            const s = 1 + 2.2 * grow;
+            const top = lerp(42 + DS_RADIUS, -4, settle); // the station's top, from the sky to just under the plating
+            ds.scale.setScalar(s);
+            ds.position.set(lerp(-70, 0, grow), top - DS_RADIUS * s, lerp(-360, -330, grow));
+            // Toward the equator: the station rolls a quarter turn (the camera tilting onto its equator),
+            // so its equatorial trench stands upright and runs over the top you dive onto, straight ahead
+            // of the ship: the line the trench run will follow.
+            ds.rotation.z = (Math.PI / 2) * settle;
+            // Brighter as it fills the view, toward the plating's tone, so the hand-over isn't a jump.
+            this.deathStar.setBrightness(1 + 1.2 * settle);
         } else if (stage === "boom") {
             dsVisible = true;
             this.boomClock += dt;
@@ -774,7 +788,10 @@ export class View {
             if (e < 0.6) this.shake = Math.max(this.shake, 0.5 * (1 - e / 0.6));
         }
         ds.visible = dsVisible;
-        if (stage !== "approach") ds.scale.setScalar(1);
+        if (stage !== "approach") {
+            ds.scale.setScalar(1);
+            ds.rotation.z = 0;
+        }
         this.deathStar.group.rotation.y = 0;
 
         // The message the grid spells, flying in over the Death Star's face.
@@ -796,13 +813,16 @@ export class View {
         if (surfaceOn) {
             let edge = 500,
                 entry = -500;
-            if (stage === "approach") edge = lerp(-200, 30, clamp(frac / APPROACH_SECONDS, 0, 1));
+            // On the approach the plating sweeps in from the horizon toward you, once the station's top
+            // has settled under it (the station's own close-up); in the trench stages it is the plating
+            // the trench is cut into (plateY).
+            // Held back until the station fills the view (from 78%, once it has nearly finished growing),
+            // then quick: done by 92%, so the near zone is covered before the camera's look-down would
+            // show the station's curve dropping away beneath the plating.
+            if (stage === "approach") edge = lerp(-390, 30, smooth(0.78, 0.92, this.approachU));
             else if (stage !== "surface") entry = game.entryZ;
             this.surface.update(game.scroll, edge, entry, pulse);
-            // On the approach the surface rises up to meet the diving ship, level by the end; in the
-            // trench stages it is the plating the trench is cut into (plateY).
-            const rise = 1 - this.approachU;
-            this.surface.group.position.y = stage === "approach" ? -16 * rise * rise : this.plateY;
+            this.surface.group.position.y = stage === "approach" ? 0 : this.plateY;
         }
         const trenchOn = stage === "trench" || stage === "miss" || stage === "boom";
         const trenchShown = trenchOn && this.pullDrop < PULL_DROP * 0.98;

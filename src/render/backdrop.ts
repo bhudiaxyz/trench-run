@@ -23,8 +23,9 @@
  *   - VoxelText: lines of glowing 5x7-pixel letters made of cubes (the grid that "spells out" the
  *     message on the approach, as in the 1983 game).
  *   - DustField: line-segment streaks that rush toward the camera, longer the faster you fly, at
- *     DUST_OPACITY. The planet (PLANET_K), its ring (RING_K) and the Death Star (DEATH_STAR_K) are
- *     dimmed the same way: every backdrop item stays dull behind play.
+ *     DUST_OPACITY. The planet and its ring (PLANET_LUM, normalised per sector) and the Death Star
+ *     (DEATH_STAR_K) are dimmed the same way: every backdrop item stays dull behind play, brightest
+ *     first the Death Star, then the planet and ring, then the nebula and galaxy.
  *   - planetVoxels / deathStarVoxels / textVoxels: the pure generators behind the instanced meshes.
  *
  * Highlights
@@ -41,8 +42,8 @@ import { rng } from "../core/random";
 import { hash, hdr } from "./voxel";
 
 /** Nebula and Milky Way brightness, in linear light (stars are not dimmed). ACES's toe darkens low
- *  values steeply, so 0.075 shows at about 30% of the on-screen brightness 0.35 gave. */
-const NEBULA_K = 0.075;
+ *  values steeply, so 0.083 shows at about 33% of the on-screen brightness 0.35 gave. */
+const NEBULA_K = 0.083;
 /** The Death Star's hull brightness while whole, so TIE fighters read against it: 0.223 shows at
  *  half the on-screen brightness 0.75 gave (through ACES and sRGB). */
 const DEATH_STAR_K = 0.223;
@@ -53,16 +54,18 @@ const STAR_RATE = 0.00475;
 const STAR_K = 0.254;
 /** The faintest, most distant stars are cut further: 0.401 shows them at half their on-screen brightness. */
 const FAR_STAR_K = 0.401;
-/** The voxel planet and its ring, kept dull behind play: 0.116 shows the body at about 22% of its
- *  undimmed on-screen brightness, 0.204 shows the ring at 40%. */
-const PLANET_K = 0.116;
-const RING_K = 0.204;
+/** The voxel planet and its ring: the mean linear luminance they are drawn at, whatever the sector's
+ *  colours, so every wave's planet (and ring) is equally dim, below the Death Star. Each sector's
+ *  multiplier is this over its own mean (a pale Saturn is cut more than a dark Neptune), and the ring
+ *  matches its body. Backdrop order, brightest first: Death Star, planet and ring, nebula and galaxy. */
+const PLANET_LUM = 0.01;
 /** The background galaxy: its direction (up and left of the Death Star, clear of the planet and the
  *  HUD), angular radius, brightness (kept dull), and how strongly it lights the nebula near it. */
 const GAL_DIR = new THREE.Vector3(-0.44, 0.34, -0.83).normalize();
 const GAL_SIZE = 0.21;
-const GAL_K = 0.12;
-const GAL_LIGHT = 1.6;
+// Kept at about the nebula's level, the dimmest tier of the backdrop (below the planet and the Death Star).
+const GAL_K = 0.04;
+const GAL_LIGHT = 0.8;
 /** The speed streaks' opacity: 0.186 shows them at about 52% of the on-screen brightness 0.7 gave. */
 const DUST_OPACITY = 0.186;
 
@@ -283,6 +286,13 @@ export function ringVoxels(s: Sector, R = 14): Cube[] {
     return out;
 }
 
+/** Mean linear luminance of a cube set (Rec. 709 weights). */
+function meanLum(cubes: Cube[]) {
+    let s = 0;
+    for (const { c } of cubes) s += 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    return Math.max(1e-4, s / Math.max(1, cubes.length));
+}
+
 export class VoxelPlanet {
     readonly group = new THREE.Group();
     private body?: THREE.InstancedMesh;
@@ -290,12 +300,14 @@ export class VoxelPlanet {
 
     setSector(s: Sector, seed: number) {
         this.clear();
-        this.body = cubesMesh(planetVoxels(s, seed), 1);
-        (this.body.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_K);
+        const body = planetVoxels(s, seed);
+        this.body = cubesMesh(body, 1);
+        (this.body.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_LUM / meanLum(body));
         this.group.add(this.body);
         if (s.rings) {
-            this.ring = cubesMesh(ringVoxels(s), 1);
-            (this.ring.material as THREE.MeshBasicMaterial).color.setScalar(RING_K);
+            const ring = ringVoxels(s);
+            this.ring = cubesMesh(ring, 1);
+            (this.ring.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_LUM / meanLum(ring));
             this.group.add(this.ring);
         }
     }
@@ -564,6 +576,12 @@ export class DeathStar {
         this.group.add(this.mesh);
         this.glow.copy(hdr(s.glow, 2.2));
         this.exploded = false;
+    }
+
+    /** The hull's brightness while whole, as a multiple of DEATH_STAR_K (the approach brightens it as
+     *  it fills the view). Ignored once it has blown: explode() owns the colour then. */
+    setBrightness(k: number) {
+        if (this.mesh && !this.exploded) (this.mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K * k);
     }
 
     /** Put every cube back (after an explosion). */
