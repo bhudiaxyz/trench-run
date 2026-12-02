@@ -441,7 +441,9 @@ const smooth = (a: number, b: number, x: number) => {
  *   - voxel light beams bursting out of the core, and a horizontal lens streak through the flash;
  *   - additive spark particles: a spherical spray, and a flat equatorial disc that reads as a ring;
  *   - five additive shockwave rings: a wide tilted equatorial one, a later amber one, a hot
- *     camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one.
+ *     camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one;
+ *   - two follow-up detonations in the debris field (fireball and ring each): amber, then a larger
+ *     white-blue last gasp.
  */
 export class DeathStar {
     readonly group = new THREE.Group();
@@ -466,6 +468,9 @@ export class DeathStar {
     private beamDir: THREE.Vector3[] = [];
     private beamLen: number[] = [];
     private streak: THREE.Mesh;
+    /** Secondary detonations in the debris field (the reactor fragments going), each a faceted
+     *  fireball with its own shockwave ring: when (e), where (× the radius), how big, how long. */
+    private pops: { ball: THREE.Mesh; ring: THREE.Mesh; at: number; pos: THREE.Vector3; size: number; life: number }[] = [];
     private q = new THREE.Quaternion();
     private zAxis = new THREE.Vector3(0, 0, 1);
 
@@ -556,6 +561,23 @@ export class DeathStar {
         (this.streak.material as THREE.MeshBasicMaterial).color.setRGB(2.2, 2.0, 2.6);
         this.streak.visible = false;
         this.group.add(this.streak);
+
+        // Two follow-up detonations before the next wave: an amber one off to one side, then a larger
+        // white-blue last gasp (e 0.95 and 1.25: about 5.8 s and 7.4 s into the finale).
+        const popSpecs: [number, [number, number, number], number, number, [number, number, number]][] = [
+            [0.95, [0.45, 0.22, 0.3], 0.5, 0.5, [3.0, 1.6, 0.5]],
+            // Ends at e 1.7, inside the timeline's 1.75 clamp: nothing may freeze part-way at the end.
+            [1.25, [-0.35, -0.28, 0.25], 0.7, 0.45, [2.4, 2.4, 3.0]],
+        ];
+        for (const [at, [px, py, pz], size, life, c] of popSpecs) {
+            const ball = new THREE.Mesh(this.core.geometry, additive());
+            (ball.material as THREE.MeshBasicMaterial).color.setRGB(c[0], c[1], c[2]);
+            const ring = new THREE.Mesh(ringGeo, additive());
+            (ring.material as THREE.MeshBasicMaterial).color.setRGB(c[0] * 0.8, c[1] * 0.8, c[2] * 0.8);
+            ball.visible = ring.visible = false;
+            this.group.add(ball, ring);
+            this.pops.push({ ball, ring, at, pos: new THREE.Vector3(px, py, pz), size, life });
+        }
     }
 
     setSector(s: Sector) {
@@ -575,6 +597,9 @@ export class DeathStar {
         (this.mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K);
         this.group.add(this.mesh);
         this.glow.copy(hdr(s.glow, 2.2));
+        // A new station is whole: hide every part of the last one's explosion here, because clearing
+        // `exploded` below makes reset() a no-op (the next wave's sector arrives before its reset).
+        for (const o of this.hiddenObjects()) o.visible = false;
         this.exploded = false;
     }
 
@@ -702,12 +727,34 @@ export class DeathStar {
             this.sparks.geometry.attributes.position.needsUpdate = true;
             this.sparks.geometry.attributes.color.needsUpdate = true;
         }
+        // The follow-up detonations: each swells fast, burns out, and throws its own ring.
+        for (const p of this.pops) {
+            const t = (e - p.at) / p.life;
+            const on = t > 0 && t < 1;
+            p.ball.visible = p.ring.visible = on;
+            if (!on) continue;
+            const r = R * p.size;
+            p.ball.position.copy(p.pos).multiplyScalar(R);
+            p.ball.scale.setScalar(r * (0.25 + 0.75 * smooth(0, 0.3, t)));
+            p.ball.rotation.set(t * 3, t * 4, 0);
+            (p.ball.material as THREE.MeshBasicMaterial).opacity = 0.9 * smooth(0, 0.06, t) * (1 - smooth(0.2, 0.85, t));
+            p.ring.position.copy(p.ball.position);
+            p.ring.scale.setScalar(r * (0.6 + 3 * (1 - (1 - t) * (1 - t))));
+            (p.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * (1 - t);
+        }
         this.exploded = e > 0;
     }
 
     /** Parts that start hidden, so View.warmup() can compile their shaders before play. */
     hiddenObjects(): THREE.Object3D[] {
-        return [this.core, this.sparks, this.beams, this.streak, ...this.rings.map((r) => r.mesh)];
+        return [
+            this.core,
+            this.sparks,
+            this.beams,
+            this.streak,
+            ...this.rings.map((r) => r.mesh),
+            ...this.pops.flatMap((p) => [p.ball, p.ring]),
+        ];
     }
 
     dispose() {
@@ -719,6 +766,11 @@ export class DeathStar {
         (this.beams.material as THREE.Material).dispose();
         this.beams.dispose();
         this.streak.geometry.dispose();
+        // The pops share the core's and the rings' geometry (disposed above and below): materials only.
+        for (const p of this.pops) {
+            (p.ball.material as THREE.Material).dispose();
+            (p.ring.material as THREE.Material).dispose();
+        }
         (this.streak.material as THREE.Material).dispose();
         this.sparks.geometry.dispose();
         const sm = this.sparks.material as THREE.PointsMaterial;

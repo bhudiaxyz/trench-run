@@ -537,6 +537,9 @@ export class View {
         if (stage !== this.lastStage) {
             if (stage === "space") this.deathStar.reset();
             if (stage === "boom") this.boomClock = 0;
+            // A clean slate as the surface run and the trench begin, so nothing from the stage before
+            // can linger (every effect would have faded already: the longest lives about 1.6 s).
+            if (stage === "surface" || stage === "trench") this.effects.clear();
             this.lastStage = stage;
         }
         this.updateDive(game);
@@ -796,12 +799,16 @@ export class View {
             dsVisible = true;
             this.boomClock += dt;
             ds.position.set(-20, 38, -170);
-            // The station goes a beat after the hit (PULL_DELAY), once the ship is climbing clear; the
-            // explosion still reaches e = 1 at the same moment of BOOM_SECONDS as before.
-            const e = clamp((this.boomClock - PULL_DELAY) / (BOOM_SECONDS * 0.85 - PULL_DELAY), 0, 1.75);
+            // The station goes a beat after the hit (PULL_DELAY), once the ship is climbing clear. e reaches
+            // 1 at 80% of BOOM_SECONDS, so its tail (e 1.75: the last debris, the faint final ring) ends
+            // just before BOOM_SECONDS + BOOM_HOLD, when the next wave starts.
+            const e = clamp((this.boomClock - PULL_DELAY) / (BOOM_SECONDS * 0.8 - PULL_DELAY), 0, 1.75);
             this.deathStar.explode(e);
-            // A rumble that outlasts the flash while the shockwave rings pass.
+            // A rumble that outlasts the flash while the shockwave rings pass, and a jolt at each
+            // follow-up detonation (e 0.95, 1.25: DeathStar's pops).
             if (e < 0.6) this.shake = Math.max(this.shake, 0.5 * (1 - e / 0.6));
+            const jolt = Math.max(0, 1 - Math.abs(e - 0.97) / 0.06, 1 - Math.abs(e - 1.28) / 0.06);
+            this.shake = Math.max(this.shake, 0.4 * jolt);
         }
         ds.visible = dsVisible;
         if (stage !== "approach") {

@@ -54,7 +54,8 @@ import { clearInput, HELP, isTouch, pollPads, readInput, setPadHandler, setupInp
 import { animatePreviews } from "./render/preview";
 import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
 import { View } from "./render/view";
-import { drawHud, flash, floater, message } from "./ui/hud";
+import { cheer, drawHud, flash, floater, message } from "./ui/hud";
+import { victoryLine } from "./core/names";
 import { MODIFIER_NAME } from "./world/waves";
 import {
     closeSheet,
@@ -322,6 +323,7 @@ function onEvent(e: GameEvent, d: EventData) {
         floaterAtShip(`Close call +${d.value}`, "small");
         navigator.vibrate?.(20);
     } else if (e === "port") {
+        cheer(victoryLine(g.n));
         message("The Death Star is destroyed");
         flash("boom");
         navigator.vibrate?.([60, 40, 120]);

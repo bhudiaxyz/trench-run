@@ -11,6 +11,7 @@
  *     best, the torpedo prompt ("align with the port", then "lock: fire!"), and the combo multiplier
  *     while a chain of kills is running.
  *   - message(text, ms): a fading status line ("The Death Star is destroyed", "Use the Force").
+ *   - cheer(text, ms): the large victory line when the Death Star goes ("Great shot, kid").
  *   - floater(x, y, text, cls): a rising score that fades, at a screen position.
  *   - flash(kind): a brief full-screen flash (red when hit, white at the finale, gold for bonuses).
  *
@@ -25,6 +26,7 @@ import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Game, type Stage } fr
 const $ = (id: string) => document.getElementById(id)!;
 const last = new Map<string, string>();
 let msgTimer = 0;
+let cheerTimer = 0;
 
 const STAGE_NAME: Record<Stage, string> = {
     space: "Dogfight",
@@ -120,6 +122,15 @@ export function message(text: string, ms = 2200) {
     el.classList.add("show");
     clearTimeout(msgTimer);
     msgTimer = window.setTimeout(() => el.classList.remove("show"), ms);
+}
+
+/** The big hollow-gold cheer at the finale. Its own line, so the same-tick status messages don't replace it. */
+export function cheer(text: string, ms = 3400) {
+    const el = $("h-cheer");
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(cheerTimer);
+    cheerTimer = window.setTimeout(() => el.classList.remove("show"), ms);
 }
 
 export function floater(x: number, y: number, text: string, kind = "") {

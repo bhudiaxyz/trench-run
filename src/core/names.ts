@@ -10,6 +10,7 @@
  * Operations
  *   - waveName(n): an adjective and a deep-space noun from the seeded stream, stable per wave.
  *   - approachMessage(n): the voxel text lines for wave n (n is 0-based, so wave 1 is odd).
+ *   - victoryLine(n): the HUD cheer when wave n's Death Star is destroyed.
  *
  * See also: core/game.ts, render/backdrop.ts (voxel text); CONTRIBUTING.md "7. Procedural waves".
  */
@@ -59,6 +60,7 @@ export function waveName(n: number): string {
 
 /** Odd-numbered waves (1, 3, 5 …) get the classic line; even ones a pilot's line. */
 const FORCE = ["MAY THE FORCE", "BE WITH YOU"];
+
 const PILOT_LINES: string[][] = [
     // Letters and spaces only (the voxel font has no digits), up to about 15 a line so phones fit them.
     ["RED FIVE", "STANDING BY"],
@@ -72,3 +74,17 @@ const PILOT_LINES: string[][] = [
 export function approachMessage(n: number): string[] {
     return n % 2 === 0 ? FORCE : PILOT_LINES[Math.floor(n / 2) % PILOT_LINES.length];
 }
+
+/** The cheer when the torpedo goes in (HUD text, so any characters), one per wave in turn. */
+const VICTORY_LINES = [
+    "Great shot, kid",
+    "One in a million",
+    "Yahoo!",
+    "You're all clear",
+    "Impressive",
+    "The Force is strong",
+    "We did it!",
+    "Nice shooting",
+];
+
+export const victoryLine = (n: number) => VICTORY_LINES[n % VICTORY_LINES.length];

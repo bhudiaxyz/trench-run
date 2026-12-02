@@ -14,9 +14,10 @@
  *   - menuNav(dx, dy) / menuSelect() / menuBack(): arrows and gamepad d-pad / stick / A / B
  *     move focus spatially through the top-most menu and press the focused control.
  *   - waveSelectBody(reached, onPick): a grid of waves 1 .. reached + 1 with names and worlds.
- *   - howToBody(controls) / wireHowTo(): How to play as four pages with a pager: the mission (the
- *     three stages of a wave and the shield rules), the controls, "Obstacles & dangers" and "Who's
- *     out there". The last two are carousels: one animated preview (render/preview.ts) at a time.
+ *   - howToBody(controls) / wireHowTo(): How to play as six pages with a pager: the mission (the
+ *     three stages of a wave and the shield rules), the controls, then a carousel per stage: your
+ *     squadron, the dogfight, the surface and the trench. Each carousel shows one animated preview
+ *     (render/preview.ts) at a time.
  *   - showIntro(n, name, planet, facts): the 2.6 s wave title card.
  *
  * Highlights
@@ -29,7 +30,7 @@
 import { bandName } from "../core/difficulty";
 import { sectorFor } from "../core/palette";
 import { waveName } from "../core/names";
-import { CAST, OBSTACLES, type CastEntry } from "../render/models";
+import { DOGFIGHT, SQUADRON, SURFACE, TRENCH, type CastEntry } from "../render/models";
 
 export interface MenuItem {
     label: string;
@@ -172,10 +173,9 @@ export const HOWTO = `
 </ol>`;
 
 /** One carousel: an animated preview (render/preview.ts) with ◀ ▶ to step through a set. */
-const SETS: Record<string, CastEntry[]> = { cast: CAST, hazards: OBSTACLES };
+const SETS: Record<string, CastEntry[]> = { squadron: SQUADRON, dogfight: DOGFIGHT, surface: SURFACE, trench: TRENCH };
 
-function carousel(set: string, title: string, note: string) {
-    const label = set === "cast" ? "craft" : "obstacle";
+function carousel(set: string, title: string, label: string, note: string) {
     return `<h3 class="cr-title">${title}</h3>
 <div class="cr-card" data-set="${set}">
   <button class="cr-nav" data-step="-1" aria-label="Previous ${label}">◀</button>
@@ -186,26 +186,35 @@ function carousel(set: string, title: string, note: string) {
 <p class="cr-note">${note}</p>`;
 }
 
-/** How to play's four pages, in order: the mission, the controls, obstacles, who is out there. */
-const PAGES = ["Mission", "Controls", "Obstacles & dangers", "Who's out there"];
+/** How to play's pages, in order: the mission, the controls, then one carousel per stage of a wave. */
+const PAGES = ["Mission", "Controls", "Your squadron", "The dogfight", "The surface", "The trench"];
 
 /**
- * How to play as four pages, one shown at a time, with a ◀ n / 4 · title ▶ pager under each.
+ * How to play as six pages, one shown at a time, with a ◀ n / 6 · title ▶ pager under each.
  * `controls` is the device's bindings list (main.ts). wireHowTo() hooks up the pager and carousels.
  */
 export function howToBody(controls: string) {
     const pages = [
         HOWTO,
         controls,
+        carousel("squadron", "Your squadron", "craft", "Six shields between you and the dark. A shield cell, or a hit on the exhaust port, wins one back."),
         carousel(
-            "hazards",
-            "Obstacles &amp; dangers",
-            "Anything on your line glows red and ticks as it closes in. Lasers stop on bars and walls, so there is no shooting your way through."
+            "dogfight",
+            "The dogfight",
+            "craft",
+            "Touching a TIE or a fireball costs a shield. Hit a fireball with a laser and it pops for points."
         ),
         carousel(
-            "cast",
-            "Who's out there",
-            "Touching a TIE, a mine or a fireball costs a shield. Hit a fireball with a laser and it pops for points."
+            "surface",
+            "The surface",
+            "target",
+            "Skim low over the plating. Destroy every turret before the trench for a bonus."
+        ),
+        carousel(
+            "trench",
+            "The trench",
+            "obstacle",
+            "Anything on your line glows red and ticks as it closes in. Lasers stop on bars and walls, so there is no shooting your way through."
         ),
     ];
     return (

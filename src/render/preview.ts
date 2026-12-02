@@ -5,7 +5,7 @@
  *   Shows each craft moving, so players recognise it in the middle of a dogfight.
  *
  * Operations
- *   - animatePreviews(root): animates every canvas[data-preview] under root (a CAST or OBSTACLES id)
+ *   - animatePreviews(root): animates every canvas[data-preview] under root (an id from a How to play set)
  *     with ONE small WebGL renderer. Each frame it reads the canvas's current data-preview (so a
  *     carousel just changes the attribute), poses that model, sways it, renders and copies the image
  *     into the canvas. Models are built on first view and cached. Returns stop(), which ends the loop
@@ -18,14 +18,14 @@
  *   - Only exists while the sheet is open: no cost during play.
  *   - No spare WebGL context: the canvas stays blank and the text still describes the craft.
  *
- * See also: render/models.ts (CAST, OBSTACLES, previewModel), ui/menu.ts.
+ * See also: render/models.ts (SQUADRON, DOGFIGHT, SURFACE, TRENCH, previewModel), ui/menu.ts.
  */
 import * as THREE from "three";
-import { CAST, OBSTACLES, previewModel, type CastEntry, type PreviewId } from "./models";
+import { DOGFIGHT, SQUADRON, SURFACE, TRENCH, previewModel, type CastEntry, type PreviewId } from "./models";
 import { idlePose, type Character } from "./voxel";
 
 const SIZE = 192;
-const ENTRIES = new Map<string, CastEntry>([...CAST, ...OBSTACLES].map((e) => [e.id, e]));
+const ENTRIES = new Map<string, CastEntry>([...SQUADRON, ...DOGFIGHT, ...SURFACE, ...TRENCH].map((e) => [e.id, e]));
 
 export function animatePreviews(root: HTMLElement): () => void {
     const canvases = [...root.querySelectorAll<HTMLCanvasElement>("canvas[data-preview]")];

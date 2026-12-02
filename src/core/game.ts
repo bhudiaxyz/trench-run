@@ -152,9 +152,10 @@ export interface GameOpts {
 export const MAX_SHIELDS = 6;
 export const START_SHIELDS = 6;
 export const APPROACH_SECONDS = 5.2;
-export const BOOM_SECONDS = 5.6;
+/** The finale, long enough to savour (the view's explosion timeline is scaled to it). */
+export const BOOM_SECONDS = 7.6;
 /** A quiet beat after the Death Star has gone (the "clear" event, the wave bonus) before the next wave. */
-export const BOOM_HOLD = 2.4;
+export const BOOM_HOLD = 2.8;
 export const MISS_SECONDS = 2.2;
 export const DEAD_PAUSE = 2.4;
 export const TRENCH_ENTRY = 125;

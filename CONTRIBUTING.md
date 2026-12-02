@@ -119,8 +119,8 @@ See `core/game.ts` for the full header. Highlights: six shields, 1.5 s of grace 
 are spent on hit and stopped by bars, gates and pillars; fireballs are shootable (33 points); the
 torpedo magnetises toward the port if you fired lined up, and hits within `PORT_TOL`; a missed
 torpedo or flying past the port costs a shield and restarts the trench; a hit at zero shields
-starts a 2.4 s death pause, then game over. A port hit starts `boom`: 5.6 s of explosion, then the
-`clear` event (wave bonus, "Wave N complete") and a 2.4 s pause before the next wave. Scoring: TIE 1000, interceptor 1500, bomber 2000, Dark Lord
+starts a 2.4 s death pause, then game over. A port hit starts `boom`: 7.6 s of explosion (long enough to savour), then the
+`clear` event (wave bonus, "Wave N complete") and a 2.8 s pause before the next wave. Scoring: TIE 1000, interceptor 1500, bomber 2000, Dark Lord
 5000, bunker 250, tower 500, power node 1500, wall gun 200, mine 150, near miss 100, port 25,000,
 Force 10,000, all turrets 10,000, wave clear 2500.
 
@@ -138,7 +138,12 @@ appears 35-70% of the way through the dogfight at a reachable spot and drifts in
 (30) with a gentle bob. Flying through it (within `PICKUP_R` 1.2 of the ship's radius) gives a
 shield back, to the six maximum, or `POINTS.pickup` (2,500) when full. It is collected even while
 the ship blinks after a hit, lasers pass through it, and it is gone when the dogfight ends. The
-autopilot goes for one close ahead, so the attract mode shows it.
+autopilot goes for one close ahead, so the attract mode shows it. Its glow is unlit, so the model
+gets its depth from per-voxel tone (deep blue on the lower back to pale ice at the lit centre).
+
+**Victory line.** When the torpedo goes in, a large hollow-gold cheer (`victoryLine(n)` in
+`core/names.ts`, one per wave in turn) shows on its own HUD line (`#h-cheer`) above the status
+messages, which the port, Force and bonus-shield events overwrite on the same tick.
 
 **Aim assist** (`Game.assist`, 0..1): when a target (fighter, turret, node, wall gun or mine) sits
 within `ASSIST_CONE` (0.09, as |offset| / distance) of the ship's line, between 6 and 110 ahead, each
@@ -199,8 +204,9 @@ Every offset below is zero at both ends of its window, so each joins the plain c
   streak rush. Game coordinates never change, so collisions and the validator are untouched.
 - **Out of the Death Star** (the `boom` stage): the X-wing climbs out nose-up as the trench and
   surface drop 70 units away beneath it (`PULL_DROP` over `PULL_CLIMB`, 1.8 s); the station blows
-  `PULL_DELAY` (0.7 s) after the hit, once you are climbing clear, with the explosion still reaching
-  e = 1 at the same moment of `BOOM_SECONDS`; the camera tilts up to watch it from space and eases
+  `PULL_DELAY` (0.7 s) after the hit, once you are climbing clear; the explosion reaches e = 1 at
+  80% of `BOOM_SECONDS` and its tail (e 1.75) ends just before the next wave starts (10.1 s of the
+  10.4 s); the camera tilts up to watch it from space and eases
   back before the next wave's dogfight. The bank and FOV kicks stay off under `prefers-reduced-motion`.
 
 **Feedback voxels.** A contact shadow (three stacked thin slabs, a stepped cross) sits on the panel
@@ -287,7 +293,10 @@ burst with thrust-force's layered explosion:
 - 1,400 additive spark particles: a spherical spray, and 30% in a flat equatorial disc that reads as a
   ring of matter;
 - five additive shockwave rings: a wide one in the tilted equatorial plane, a later amber one, a
-  hot camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one.
+  hot camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one;
+- two follow-up detonations in the debris field as the reactor fragments go, each a faceted
+  fireball with its own ring and a camera jolt: an amber one off to one side (e 0.95, about 5.8 s
+  in) and a larger white-blue last gasp (e 1.25, about 7.4 s), both done before the next wave.
 
 The hull returns to full brightness as it blows. Hidden parts are shown during `View.warmup()` so
 their shaders compile before play.
@@ -314,7 +323,9 @@ are tinted in plating patterns: 2x2 plates of alternating tone, darker seam rows
 `fx/effects.ts`: a fighter's death (`fighterBlast`) mixes voxels and particles: the cube blast, a
 spray of additive pixel sparks (a 900-point pool of square points, cooling white, amber, red), wing
 panels tumbling off as flat slabs, a wider white shockwave and two smaller secondary pops a beat
-later. One instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
+later. The view clears every effect as the surface run and the trench begin, so nothing can carry
+over from the stage before (all would have faded anyway: the longest lives about 1.6 s). One
+instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
 point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
 Star's finale has its own layered effect (section 13).
 
@@ -336,7 +347,7 @@ buttons, panels and the wave card are square black glass edged in thin gold rule
 uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
 
  Continue, New game, Wave select,
-How to play (mission, controls, obstacle and craft carousels with animated previews), Options (auto-fire,
+How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
 camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options) lives in
 `localStorage` under `tr-save`.
 

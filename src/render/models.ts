@@ -21,7 +21,8 @@
  *   - MODELS[id](): a Character for each id, ready to add to a scene. Craft face -z, as authored.
  *   - catwalkModel / gateModel / pillarModel / portModel: trench obstacles in trench voxels.
  *   - fireballGeometry / torpedoGeometry: single geometries for the instanced projectiles.
- *   - CAST: the cast list for How to play (id, name, blurb, scale, yaw), shown as live previews.
+ *   - SQUADRON, DOGFIGHT, SURFACE, TRENCH: How to play's carousels (id, name, blurb, scale, yaw),
+ *     one per stage of a wave, shown as live previews.
  *   - glowMaterials(group): the glow materials, so view.ts can tint them (collision warnings).
  *
  * Pose channels (render/voxel.ts PoseState)
@@ -660,13 +661,34 @@ export function nodeModel(): Character {
 export function pickupModel(): Character {
     const glow = COLORS.torpedo;
     const root = new THREE.Group();
-    const core = part(
-        sphereBoxes(0, 0, 0, 2.6, glow).map((b) => [b[0], b[1], b[2], b[3], b[4], b[5], glow, 2.4] as Box),
+    // Glow is unlit and bloom flattens strength, so depth comes from per-voxel tone: pale ice at the
+    // hot centre and the lit upper front, the shield colour between, deep blue on the lower back.
+    const deep = new THREE.Color(0x14307a),
+        mid = new THREE.Color(glow),
+        ice = new THREE.Color(0xe8fdff),
+        c = new THREE.Color();
+    const tone = (t: number) =>
+        (t < 0.5 ? c.lerpColors(deep, mid, t * 2) : c.lerpColors(mid, ice, t * 2 - 1)).getHex();
+    const cells: Box[] = [];
+    for (const [x0, y, z, w] of sphereBoxes(0, 0, 0, 2.6, glow))
+        for (let x = x0; x < x0 + w; x++) {
+            const r = Math.hypot(x, y, z) / 2.6;
+            const key = (y * 0.6 + z * 0.8 - x * 0.2) / 2.6;
+            const t = Math.min(1, Math.max(0, 0.75 - 0.55 * r + 0.4 * key));
+            cells.push([x, y, z, 1, 1, 1, tone(t), 0.9 + 0.9 * t]);
+        }
+    const core = part(cells, [0, 0, 0], [0, 0, 0]);
+    // The frame: pale corner blocks, darker bars between them.
+    const bar = (x: number, y: number, w: number, h: number, t: number): Box => [x, y, -0.5, w, h, 1, tone(t), 0.8 + 0.8 * t];
+    const frame = part(
+        [
+            ...[-5, 4].flatMap((y) => [bar(-5, y, 1, 1, 0.85), bar(-4, y, 8, 1, 0.35), bar(4, y, 1, 1, 0.85)]),
+            bar(-5, -4, 1, 8, 0.3),
+            bar(4, -4, 1, 8, 0.3),
+        ],
         [0, 0, 0],
         [0, 0, 0]
     );
-    const bar = (x: number, y: number, w: number, h: number): Box => [x, y, -0.5, w, h, 1, glow, 1.6];
-    const frame = part([bar(-5, -5, 10, 1), bar(-5, 4, 10, 1), bar(-5, -4, 1, 8), bar(4, -4, 1, 8)], [0, 0, 0], [0, 0, 0]);
     root.add(core, frame);
     return {
         group: root,
@@ -892,29 +914,35 @@ export interface CastEntry {
     y?: number;
 }
 
-export const CAST: CastEntry[] = [
+/** How to play's carousels, one per stage of a wave, each in the order things first appear. */
+export const SQUADRON: CastEntry[] = [
     { id: "pilot", name: "Pip", side: "Rebel", blurb: "Night-shift miner turned Red Five. Steady hands, six shields.", scale: 1.0, yaw: -0.5, turn: true, y: -1.05 },
     { id: "astromech", name: "Blip", side: "Rebel", blurb: "Astromech with opinions. Rides the X-wing's spine and keeps the lights on.", scale: 1.15, yaw: -0.4, turn: true, y: -0.85 },
     { id: "xwing", name: "X-wing", side: "Rebel", blurb: "Your ship. The S-foils lock open for attack: four wing cannons and a proton torpedo.", scale: 0.56, yaw: 0.5, turn: true },
     { id: "ywing", name: "Y-wing", side: "Rebel", blurb: "A wingmate: slow, tough, and always first into the trench.", scale: 0.5, yaw: 0.5, turn: true },
+    { id: "pickup", name: "Shield cell", side: "Rebel", blurb: "Drifts through some dogfights from wave 2. Fly through it for a shield back, or points if your shields are full. Lasers pass through it.", scale: 1.6, yaw: 0.3 },
+];
+
+export const DOGFIGHT: CastEntry[] = [
     { id: "tie", name: "TIE fighter", side: "Imperial", blurb: "Fast and fragile. One laser hit and it is gone. Its fireballs can be shot down too.", scale: 1.1, yaw: 0.4, turn: true },
+    { id: "vader", name: "The Dark Lord", side: "Imperial", blurb: "Bent wings, red rims. Shadows your every move and takes four hits.", scale: 0.62, yaw: 0.4, turn: true },
     { id: "interceptor", name: "Interceptor", side: "Imperial", blurb: "Swept blades and sharp turns. Lead your shots. From wave 4.", scale: 0.9, yaw: 0.4, turn: true },
     { id: "bomber", name: "Bomber", side: "Imperial", blurb: "Twin pods and thick plating: two hits to bring it down. From wave 6.", scale: 0.7, yaw: 0.4, turn: true },
-    { id: "vader", name: "The Dark Lord", side: "Imperial", blurb: "Bent wings, red rims. Shadows your every move and takes four hits.", scale: 0.62, yaw: 0.4, turn: true },
-    { id: "probe", name: "Seeker mine", side: "Hazard", blurb: "Floats in the trench and drifts toward your line. Shoot it or slip past. From wave 8.", scale: 2.0, yaw: 0.4 },
-    { id: "bunker", name: "Artillery bunker", side: "Hazard", blurb: "Lobs fireballs from the surface. Skim low and shoot it. From wave 2.", scale: 1.0, yaw: 0.5, turn: true, y: -0.55 },
-    { id: "tower", name: "Laser tower", side: "Hazard", blurb: "Rises to meet you on the surface. Destroy every turret for a bonus. From wave 3.", scale: 0.36, yaw: 0.5, turn: true, y: -1.1 },
-    { id: "pickup", name: "Shield cell", side: "Rebel", blurb: "Drifts through some dogfights from wave 2. Fly through it for a shield back, or points if your shields are full. Lasers pass through it.", scale: 1.6, yaw: 0.3 },
-    { id: "node", name: "Power node", side: "Hazard", blurb: "A reactor pylon on the surface. Four hits bring it down, and the trench runs slower for the rest of the wave. From wave 5.", scale: 0.6, yaw: 0.5, y: -0.95 },
-    { id: "wallgun", name: "Wall gun", side: "Hazard", blurb: "A cannon set into the trench wall. Shoot it before it finds you. From wave 3.", scale: 1.2, yaw: -0.6 },
     { id: "fireball", name: "Fireball", side: "Hazard", blurb: "Every enemy shot. Hit it with a laser and it pops for points.", scale: 2.0, yaw: 0 },
 ];
 
-/** Trench obstacles, for the "Obstacles & dangers" page. */
-export const OBSTACLES: CastEntry[] = [
+export const SURFACE: CastEntry[] = [
+    { id: "bunker", name: "Artillery bunker", side: "Hazard", blurb: "Lobs fireballs from the surface. Skim low and shoot it. From wave 2.", scale: 1.0, yaw: 0.5, turn: true, y: -0.55 },
+    { id: "tower", name: "Laser tower", side: "Hazard", blurb: "Rises to meet you on the surface. Destroy every turret for a bonus. From wave 3.", scale: 0.36, yaw: 0.5, turn: true, y: -1.1 },
+    { id: "node", name: "Power node", side: "Hazard", blurb: "A reactor pylon on the surface. Four hits bring it down, and the trench runs slower for the rest of the wave. From wave 5.", scale: 0.6, yaw: 0.5, y: -0.95 },
+];
+
+export const TRENCH: CastEntry[] = [
     { id: "catwalk", name: "Catwalk", side: "Hazard", blurb: "A bar across the trench. Fly under it or over it. It glows red when you are on a collision course. From wave 2.", scale: 0.17, yaw: 0.45, y: -0.1 },
+    { id: "wallgun", name: "Wall gun", side: "Hazard", blurb: "A cannon set into the trench wall. Shoot it before it finds you. From wave 3.", scale: 1.2, yaw: -0.6 },
     { id: "gate", name: "Gate", side: "Hazard", blurb: "A wall with a window. Line up and fly through the gap. From wave 4.", scale: 0.2, yaw: 0.45, y: -1.0 },
     { id: "pillar", name: "Pillar", side: "Hazard", blurb: "A column from floor to rim. Slip past on either side. From wave 6.", scale: 0.24, yaw: 0.45, y: -1.1 },
+    { id: "probe", name: "Seeker mine", side: "Hazard", blurb: "Floats in the trench and drifts toward your line. Shoot it or slip past. From wave 8.", scale: 2.0, yaw: 0.4 },
     { id: "port", name: "Exhaust port", side: "Hazard", blurb: "The target, at the trench's end. Line up until the brackets turn green, then fire a proton torpedo. Miss and you lose a shield.", scale: 0.2, yaw: 0.35, y: -0.9 },
 ];
 
