@@ -61,7 +61,7 @@ import {
     xwingModel,
     type ModelId,
 } from "./models";
-import { SurfaceField, TrenchField } from "./terrain";
+import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField } from "./terrain";
 import type { TierSettings } from "./tier";
 import { blend, hdr, idlePose, disposeObject, type Character, type PoseState } from "./voxel";
 
@@ -154,6 +154,8 @@ export class View {
     private text = new VoxelText();
     private dust: DustField;
     private surface = new SurfaceField();
+    /** The plating either side of the trench's slot, beyond the entrance. */
+    private rim = new SurfaceField(TRENCH_SLOT);
     private trench = new TrenchField();
     private effects: Effects;
     private hemi = new THREE.HemisphereLight(0xffffff, 0x223344, 1.5);
@@ -221,7 +223,7 @@ export class View {
         this.scene.add(this.hemi, this.sun, this.sky.mesh, this.planet.group, this.deathStar.group, this.text.group);
 
         this.dust = new DustField(ts.particles);
-        this.scene.add(this.dust.lines, this.surface.group, this.trench.group);
+        this.scene.add(this.dust.lines, this.surface.group, this.rim.group, this.trench.group);
         this.effects = new Effects(this.scene);
 
         // The player's X-wing.
@@ -336,6 +338,9 @@ export class View {
     private diveRush = 0;
     /** The pull-out: how far the terrain has dropped below the climbing ship (boom stage). */
     private pullDrop = 0;
+    /** Vertical offsets for the trench (and everything in it) and for the plating it is cut into. */
+    private trenchY = 0;
+    private plateY = 0;
     /** Field of view and chase distance: keep the whole flight box on screen, even on a tall phone. */
     private reframe() {
         const aspect = this.camera.aspect;
@@ -396,6 +401,7 @@ export class View {
         this.planet.setSector(s, 1000 + n);
         this.deathStar.setSector(s);
         this.surface.setSector(s);
+        this.rim.setSector(s);
         this.trench.setSector(s);
         this.text.set(message, s.glow);
         this.hemi.color.setHex(s.sky);
@@ -517,6 +523,7 @@ export class View {
             if (stage === "boom") this.boomClock = 0;
             this.lastStage = stage;
         }
+        this.updateDive(game);
 
         // ---- The ship
         const k = blend(dt, 8);
@@ -574,7 +581,8 @@ export class View {
         // Gone once the ship climbs out after the port hit (the ground drops away).
         this.shadow.visible = showShip && (inTrench || onSurface) && this.pullDrop < 0.5;
         if (!this.shadow.visible) return;
-        const ground = inTrench ? 0.24 : this.surface.heightAt(sx, 0, game.scroll) + 0.03;
+        // On the trench floor or the plating, wherever the dive has them (trenchY, plateY).
+        const ground = inTrench ? 0.24 + this.trenchY : this.surface.heightAt(sx, 0, game.scroll) + 0.03 + this.plateY;
         const k = clamp(1.25 - (sy - ground) * 0.12, 0.45, 1.1);
         this.shadow.position.set(sx, ground, 0);
         this.shadow.scale.set(k * SHIP_SCALE, 1, k * SHIP_SCALE);
@@ -634,7 +642,7 @@ export class View {
                 base.roll = clamp((e.x - e.px) * 3.2, -0.8, 0.8);
                 base.pitch = clamp((e.y - e.py) * -1.5, -0.4, 0.4);
             } else if (e.kind === "mine") {
-                g.position.y = y;
+                g.position.y = y + this.trenchY;
             } else if (e.kind === "bunker") {
                 g.rotation.y = Math.PI;
                 base.open = e.rise;
@@ -643,18 +651,19 @@ export class View {
                 base.open = e.rise;
                 base.aux = clamp(Math.atan2(sx - e.x, Math.max(1, -e.z)), -1.1, 1.1);
             } else if (e.kind === "wallgun") {
-                g.position.set(e.ax, e.y, z);
+                g.position.set(e.ax, e.y + this.trenchY, z);
                 const dx = sx - e.ax,
                     dz = -e.z;
                 g.rotation.y = e.ax > 0 ? Math.PI : 0;
                 base.aux = clamp(e.ax > 0 ? Math.atan2(dz, -dx) : Math.atan2(-dz, dx), -0.9, 0.9);
             } else if (e.kind === "catwalk") {
-                g.position.set(0, e.y, z);
+                // Trench obstacles ride the trench's offset (lower until the ship has dropped in).
+                g.position.set(0, e.y + this.trenchY, z);
             } else if (e.kind === "gate" || e.kind === "port") {
-                g.position.set(0, 0, z);
+                g.position.set(0, this.trenchY, z);
                 if (e.kind === "port") portEnt = e;
             } else if (e.kind === "pillar") {
-                g.position.set(e.x, 0, z);
+                g.position.set(e.x, this.trenchY, z);
             }
             // Collision warning: an obstacle on the ship's line glows red and pulses as it closes in.
             if (l.glow && z > -75 && z < 2) {
@@ -684,7 +693,7 @@ export class View {
         const showMarker = !!portEnt && !portEnt.dead && game.stage === "trench" && portEnt.z > -150;
         this.portMarker.visible = showMarker;
         if (showMarker && portEnt) {
-            this.portMarker.position.set(portEnt.x, portEnt.y, portEnt.z + 1);
+            this.portMarker.position.set(portEnt.x, portEnt.y + this.trenchY, portEnt.z + 1);
             const near = clamp(1 - -portEnt.z / 150, 0, 1);
             this.portMarker.scale.setScalar(1 + (1 - near) * 1.2);
             const c = game.lock ? hdr(COLORS.port, 3) : hdr(COLORS.warn, 2.4);
@@ -692,6 +701,43 @@ export class View {
         }
         // The reticle turns green on a lock.
         for (const m of this.markerMats.slice(0, 5)) m.color.copy(game.lock ? hdr(COLORS.port, 2.8) : hdr(COLORS.gold, 2.4));
+    }
+
+    /**
+     * The dives, computed before anything is placed (trench obstacles ride the trench's offset). Each
+     * offset is zero at both ends of its window, so each joins the plain chase camera seamlessly.
+     */
+    private updateDive(game: Game) {
+        const stage = game.stage;
+        // Onto the surface: u runs 0..1 over the approach; bump = sin(pi u) drives the camera swoop,
+        // FOV rush and streak surge.
+        this.approachU = stage === "approach" ? clamp(game.stageT / APPROACH_SECONDS, 0, 1) : 0;
+        const bump = Math.sin(Math.PI * this.approachU);
+        // Into the trench. The trench is cut into the surface: its floor sits TRENCH_DEPTH below the
+        // plating. Before the entrance the whole trench is drawn that much lower, so you look down into
+        // the slot; just past it the ship drops in (p 0 -> 1) as the trench rises around it to its game
+        // height. Every run, retries too: a retry also starts outside the entrance.
+        const inTrenchStage = stage === "trench" || stage === "miss" || stage === "boom";
+        const p = inTrenchStage ? smooth(-5, 50, game.entryZ) : 0;
+        // The camera's look down into the slot, from 30 before the entrance to 50 inside.
+        const tv = stage === "trench" ? clamp((game.entryZ + 30) / 80, 0, 1) : 0;
+        const tb = Math.sin(Math.PI * tv);
+        // Out of the Death Star (boom): the ship climbs out (the terrain drops away beneath it, nose up),
+        // the camera tilts up to watch the station go from space, and it all eases back before the next
+        // wave's dogfight begins.
+        const bc = stage === "boom" ? this.boomClock : 0;
+        const climb = stage === "boom" ? smooth(0, PULL_CLIMB, bc) : 0;
+        const watch = stage === "boom" ? smooth(0.2, 1.6, bc) * (1 - smooth(BOOM_SECONDS + BOOM_HOLD - 1.6, BOOM_SECONDS + BOOM_HOLD - 0.1, bc)) : 0;
+        this.pullDrop = PULL_DROP * climb;
+        this.trenchY = -TRENCH_DEPTH * (1 - p) - this.pullDrop;
+        this.plateY = inTrenchStage ? TRENCH_DEPTH * p - this.pullDrop : 0;
+        this.diveLift = 2.4 * bump + 3 * tb + 1.5 * watch;
+        this.diveLook = 7 * bump + 9 * tb - 6 * watch;
+        this.diveFov = 9 * bump + 7 * tb + 4 * watch;
+        this.diveRoll = 0.1 * Math.sin(2 * Math.PI * this.approachU);
+        // Nose down as it drops into the slot, then level; nose up as it climbs out.
+        this.divePitch = -0.45 * Math.sin(Math.PI * p) + 0.45 * Math.sin(Math.PI * climb);
+        this.diveRush = 70 * bump + 50 * tb;
     }
 
     private syncBackdrop(game: Game, dt: number) {
@@ -730,29 +776,6 @@ export class View {
         ds.visible = dsVisible;
         if (stage !== "approach") ds.scale.setScalar(1);
         this.deathStar.group.rotation.y = 0;
-        // The dive: u runs 0..1 over the approach, and bump = sin(pi u) is 0 at both ends, so every
-        // offset it drives (camera swoop, FOV rush, streak surge, rising surface) joins seamlessly onto
-        // the dogfight before and the surface run after.
-        this.approachU = stage === "approach" ? clamp(frac / APPROACH_SECONDS, 0, 1) : 0;
-        const bump = Math.sin(Math.PI * this.approachU);
-        // The trench dive, on the first run only (a retry starts part way in, so the dive would jump):
-        // from 60 units before the entrance to 25 inside, the camera rises and looks down into the
-        // trench, the ship pitches nose-down into it and pulls up level between the walls.
-        const tv = stage === "trench" && game.attempts === 0 ? clamp((game.entryZ + 60) / 85, 0, 1) : 0;
-        const tb = Math.sin(Math.PI * tv);
-        // The pull-out (boom): the ship climbs out of the trench (the terrain drops away beneath it,
-        // nose up), the camera tilts up to watch the station go from space, and all of it eases back
-        // before the next wave's dogfight begins.
-        const bc = stage === "boom" ? this.boomClock : 0;
-        const climb = stage === "boom" ? smooth(0, PULL_CLIMB, bc) : 0;
-        const watch = stage === "boom" ? smooth(0.2, 1.6, bc) * (1 - smooth(BOOM_SECONDS + BOOM_HOLD - 1.6, BOOM_SECONDS + BOOM_HOLD - 0.1, bc)) : 0;
-        this.pullDrop = PULL_DROP * climb;
-        this.diveLift = 2.4 * bump + 3 * tb + 1.5 * watch;
-        this.diveLook = 7 * bump + 9 * tb - 6 * watch;
-        this.diveFov = 9 * bump + 7 * tb + 4 * watch;
-        this.diveRoll = 0.1 * Math.sin(2 * Math.PI * this.approachU);
-        this.divePitch = -0.4 * Math.sin(2 * Math.PI * tv) + 0.45 * Math.sin(Math.PI * climb);
-        this.diveRush = 70 * bump + 50 * tb;
 
         // The message the grid spells, flying in over the Death Star's face.
         const showText = stage === "approach";
@@ -776,13 +799,21 @@ export class View {
             if (stage === "approach") edge = lerp(-200, 30, clamp(frac / APPROACH_SECONDS, 0, 1));
             else if (stage !== "surface") entry = game.entryZ;
             this.surface.update(game.scroll, edge, entry, pulse);
-            // On the approach the surface rises up to meet the diving ship, level by the end.
+            // On the approach the surface rises up to meet the diving ship, level by the end; in the
+            // trench stages it is the plating the trench is cut into (plateY).
             const rise = 1 - this.approachU;
-            this.surface.group.position.y = stage === "approach" ? -16 * rise * rise : -this.pullDrop;
+            this.surface.group.position.y = stage === "approach" ? -16 * rise * rise : this.plateY;
         }
         const trenchOn = stage === "trench" || stage === "miss" || stage === "boom";
-        this.trench.group.visible = trenchOn && this.pullDrop < PULL_DROP * 0.98;
-        this.trench.group.position.y = -this.pullDrop;
+        const trenchShown = trenchOn && this.pullDrop < PULL_DROP * 0.98;
+        this.trench.group.visible = trenchShown;
+        this.trench.group.position.y = this.trenchY;
+        // The rim: the plating either side of the slot, beyond the entrance, flush with the walls' tops.
+        this.rim.group.visible = trenchShown;
+        if (trenchShown) {
+            this.rim.update(game.scroll, game.entryZ, -500, pulse);
+            this.rim.group.position.y = this.plateY;
+        }
         if (trenchOn) {
             // Alarm: the strips strobe red over the last 160 units to the port (a steady tint with reduced motion).
             const near = this.portZ === null ? 0 : clamp(1 - -this.portZ / 160, 0, 1);

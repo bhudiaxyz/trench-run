@@ -34,6 +34,11 @@ import { TRENCH_HALF } from "../world/waves";
 import { hash, hdr } from "./voxel";
 
 const CELL = 2;
+/** The trench walls' height (four 2.4 tiers): the surface plating sits this far above the trench floor. */
+export const TRENCH_DEPTH = 9.6;
+/** The rim: surface cells this close to the centre line are the slot the trench is cut into (the walls
+ *  run 6..9 from the centre). */
+export const TRENCH_SLOT = TRENCH_HALF + 3.5;
 
 function instanced(geom: THREE.BufferGeometry, mat: THREE.Material, n: number) {
     const m = new THREE.InstancedMesh(geom, mat, n);
@@ -61,10 +66,13 @@ export class SurfaceField {
     private period = this.P * CELL;
     private base: THREE.Color[] = [];
 
-    constructor() {
+    /** gap: leave out the cells within this distance of the centre line (the trench's rim: the plating
+     *  on either side of the slot the trench is cut into). */
+    constructor(gap = 0) {
         const clip = [this.planeEdge, this.planeEntry];
         const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.1, clippingPlanes: clip });
         const n = this.cols * this.rows;
+        const zero = new THREE.Matrix4().makeScale(0, 0, 0);
         this.panels = instanced(new THREE.BoxGeometry(1, 1, 1), mat, n);
         const wmat = new THREE.MeshBasicMaterial({ toneMapped: false, clippingPlanes: clip });
         this.windows = instanced(new THREE.BoxGeometry(0.34, 0.12, 0.34), wmat, n);
@@ -72,7 +80,7 @@ export class SurfaceField {
         // Cross lines every fourth row, and long lines every fourth column.
         const crossRows = Math.ceil(this.rows / 4);
         const longCols = Math.ceil(this.cols / 4);
-        this.lines = instanced(new THREE.BoxGeometry(1, 1, 1), this.lineMat, crossRows + longCols);
+        this.lines = instanced(new THREE.BoxGeometry(1, 1, 1), this.lineMat, crossRows * 2 + longCols);
         this.greebles = instanced(new THREE.BoxGeometry(1, 1, 1), mat.clone(), n * 2);
         (this.greebles.material as THREE.MeshStandardMaterial).clippingPlanes = clip;
         const d = new THREE.Object3D();
@@ -95,6 +103,11 @@ export class SurfaceField {
             for (let c = 0; c < this.cols; c++) {
                 const h = 0.2 + hash(c, r % this.P, 3) * hash(c + 9, r % this.P, 5) * 1.1;
                 const i = r * this.cols + c;
+                if (Math.abs((c - (this.cols - 1) / 2) * CELL) < gap) {
+                    this.panels.setMatrixAt(i, zero); // the slot: no plating here
+                    this.base.push(new THREE.Color());
+                    continue;
+                }
                 d.position.set((c - (this.cols - 1) / 2) * CELL, h / 2, 20 - r * CELL);
                 d.scale.set(CELL * 0.94, h, CELL * 0.94);
                 d.updateMatrix();
@@ -157,12 +170,25 @@ export class SurfaceField {
         let li = 0;
         const width = this.cols * CELL;
         for (let r = 0; r < this.rows; r += 4) {
-            d.position.set(0, 0.06, 20 - r * CELL - CELL / 2);
-            d.scale.set(width, 0.12, 0.16);
-            d.updateMatrix();
-            this.lines.setMatrixAt(li++, d.matrix);
+            const z = 20 - r * CELL - CELL / 2;
+            if (!gap) {
+                d.position.set(0, 0.06, z);
+                d.scale.set(width, 0.12, 0.16);
+                d.updateMatrix();
+                this.lines.setMatrixAt(li++, d.matrix);
+                continue;
+            }
+            // Either side of the slot.
+            const half = (width / 2 - gap) / 2;
+            for (const side of [-1, 1]) {
+                d.position.set(side * (gap + half), 0.06, z);
+                d.scale.set(half * 2, 0.12, 0.16);
+                d.updateMatrix();
+                this.lines.setMatrixAt(li++, d.matrix);
+            }
         }
         for (let c = 0; c < this.cols; c += 4) {
+            if (Math.abs((c - (this.cols - 1) / 2) * CELL - CELL / 2) < gap) continue;
             d.position.set((c - (this.cols - 1) / 2) * CELL - CELL / 2, 0.06, 20 - (this.rows * CELL) / 2);
             d.scale.set(0.16, 0.12, this.rows * CELL);
             d.updateMatrix();
@@ -244,7 +270,7 @@ export class TrenchField {
     private P = 24;
     private rows = this.P * 4;
     private period = this.P * CELL;
-    private tiers = 4;
+    private tiers = TRENCH_DEPTH / 2.4;
     private wallBase: number[] = [];
     private floorBase: number[] = [];
 
