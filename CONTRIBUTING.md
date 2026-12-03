@@ -364,8 +364,8 @@ Every game gets its own schema on the shared project, made by `db/high_scores.sq
 anon key is public, so the SQL lets it read and insert only, never update or delete; `played_at` is
 stamped by the server; usernames are 1–16 trimmed characters; `level_reached` is free text the game shows as-is (Trench Run sends `Wave n - <wave name>`, the wave the run ended on, like `Wave 1 - Cinder Reach`). The table keeps every row and the
 client reads the top `limit`, so each game chooses its board size without a schema change. Locally,
-put the two values in `.env.local` (git-ignored); for GitHub Pages, as repository variables passed
-to the build step.
+put the two values in `.env.local` (git-ignored); for GitHub Pages, as `github-pages` environment
+secrets, which the deploy workflow's build job reads (it names that environment).
 
 ## 18. Quality tiers
 
