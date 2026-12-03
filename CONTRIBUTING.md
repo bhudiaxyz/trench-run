@@ -54,6 +54,7 @@ render/          three.js (reads the Game, never writes it)
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
 player/input.ts  keyboard, touch stick and buttons, gamepads
 ui/              hud.ts, menu.ts
+db/scores.ts     online high scores over Supabase's REST API (game-agnostic; db/high_scores.sql)
 main.ts          composition root
 ```
 
@@ -346,10 +347,25 @@ gold capitals with a glow over a gold rule, the tagline is tilted back slightly 
 buttons, panels and the wave card are square black glass edged in thin gold rules, with wide-tracked
 uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
 
- Continue, New game, Wave select,
+ Continue, New game, Wave select, High scores,
 How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
 camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options) lives in
 `localStorage` under `tr-save`.
+
+**Online high scores.** With `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set at build time, the
+menu's High scores shows the board and a game over that makes the top ten asks for a call sign
+(remembered in `tr-save` as `name`). Without them the game is offline: High scores says so, and
+nothing is sent. `src/db/scores.ts` is
+game-agnostic and dependency-free, meant to be copied as-is into the other games: `scoreboard(schema,
+limit)` gives `top()`, `qualifies()` and `submit()` over PostgREST, with the key in `apikey` only (so
+`sb_publishable_…` keys work) and `Accept-Profile` / `Content-Profile` picking the game's schema.
+Every game gets its own schema on the shared project, made by `db/high_scores.sql` (replace
+`trench_run`, run it in the SQL editor, then add the schema under Data API → Exposed schemas). The
+anon key is public, so the SQL lets it read and insert only, never update or delete; `played_at` is
+stamped by the server; usernames are 1–16 trimmed characters; `level_reached` is free text the game shows as-is (Trench Run sends `Wave n`, the wave the run ended on). The table keeps every row and the
+client reads the top `limit`, so each game chooses its board size without a schema change. Locally,
+put the two values in `.env.local` (git-ignored); for GitHub Pages, as repository variables passed
+to the build step.
 
 ## 18. Quality tiers
 

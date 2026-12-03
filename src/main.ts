@@ -12,6 +12,8 @@
  *     splash's targeting gauge, names the stage, and yields two frames so it paints even on slow devices.
  *   - showMenu() / startRun(n): switch between the splash menu and a run. Continue starts at the deepest
  *     wave reached; Wave select lists every one reached so far.
+ *   - highScores() / offerScore(g): the online board (db/scores.ts): a menu sheet (a note when the build
+ *     has no Supabase settings), and at game over a name prompt if the score makes the top ten.
  *   - onEvent(e, d): Game events -> sfx, effects, floating scores, HUD messages, progress saves, game over.
  *   - frame(): rAF loop: update the run (unless paused) or the attract game (flown by the autopilot),
  *     drive the HUD, the music (per stage, tempo from low shields), the engine hum and the collision
@@ -54,11 +56,13 @@ import { clearInput, HELP, isTouch, pollPads, readInput, setPadHandler, setupInp
 import { animatePreviews } from "./render/preview";
 import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
 import { View } from "./render/view";
+import { NAME_MAX, scoreboard, type ScoreRow } from "./db/scores";
 import { cheer, drawHud, flash, floater, message } from "./ui/hud";
 import { victoryLine } from "./core/names";
 import { MODIFIER_NAME } from "./world/waves";
 import {
     closeSheet,
+    esc,
     hideIntro,
     howToBody,
     menuBack,
@@ -209,6 +213,7 @@ function showMenu() {
             : []),
         { label: "New game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
         { label: "Wave select", disabled: save.reached === 0, action: waveSelect },
+        { label: "High scores", action: () => highScores() },
         { label: "How to play", action: () => howTo() },
         { label: "Options", action: () => options(showMenu) },
         { label: isMuted() ? "Sound: off" : "Sound: on", action: () => (toggleMute(), showMenu()) },
@@ -221,6 +226,88 @@ function waveSelect() {
         body: waveSelectBody(save.reached, (n) => (closeSheet(), startRun(n))),
         actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
     });
+}
+
+const board = scoreboard("trench_run");
+
+/** "Dec-2026" (UTC, like played_at): kept hidden in the board's markup for debugging, not shown. */
+const monthYear = (iso: string) => {
+    const d = new Date(iso);
+    return `${d.toLocaleString("en", { month: "short", timeZone: "UTC" })}-${d.getUTCFullYear()}`;
+};
+
+function scoresBody(rows: ScoreRow[], mine?: ScoreRow) {
+    if (!rows.length) return `<p class="cr-note">No scores yet. Be the first on the board.</p>`;
+    const li = (r: ScoreRow) =>
+        `<li${r === mine ? ` class="mine"` : ""}><span>${esc(r.username)}</span><em>${esc(r.level_reached ?? "")}</em><b>${r.score}</b><time datetime="${esc(r.played_at)}" hidden>${monthYear(r.played_at)}</time></li>`;
+    return `<ol class="scores">${rows.map(li).join("")}</ol>`;
+}
+
+/** The board as a sheet; `then` runs on Back (the game-over dialog gets its focus back). */
+async function highScores(then?: () => void, mine?: { username: string; score: number }) {
+    const back = () => (closeSheet(), then?.());
+    const open = (body: string) =>
+        showSheet({
+            title: "High scores",
+            body,
+            actions: [{ label: "Back", primary: true, kbd: "Esc", action: back }],
+            onBack: back,
+        });
+    if (!board.enabled)
+        return open(
+            `<p class="cr-note">Online high scores aren't available in this version. Your best is ${save.best}.</p>`
+        );
+    open(`<p class="cr-note">Loading&hellip;</p>`);
+    try {
+        const rows = await board.top();
+        const hit = mine && rows.find((r) => r.username === mine.username && r.score === mine.score);
+        if (sheetOpen()) open(scoresBody(rows, hit));
+    } catch (err) {
+        console.warn(err);
+        if (sheetOpen()) open(`<p class="cr-note">The high-score table can't be reached right now.</p>`);
+    }
+}
+
+/** At game over: if the score makes the board, ask for a name, send it and show the board. */
+async function offerScore(g: Game) {
+    let rows: ScoreRow[];
+    try {
+        rows = await board.top();
+    } catch (err) {
+        return console.warn(err);
+    }
+    if (game !== g || !board.qualifies(g.score, rows) || sheetOpen()) return;
+    const refocus = () => showPause("over");
+    const form = document.createElement("form");
+    form.className = "name-form";
+    form.innerHTML = `<p class="cr-note">Score ${g.score} makes the top ${board.limit}. Sign the board, pilot.</p>
+<label for="hs-name">Call sign</label>
+<input id="hs-name" name="name" maxlength="${NAME_MAX}" autocomplete="nickname" spellcheck="false" required />`;
+    const input = form.querySelector("input")!;
+    input.value = save.name;
+    const send = async () => {
+        const name = input.value.trim();
+        if (!name) return input.focus();
+        setOption("name", name);
+        try {
+            await board.submit(name, g.score, `Wave ${g.n + 1}`);
+        } catch (err) {
+            console.warn(err);
+        }
+        if (sheetOpen()) highScores(refocus, { username: name.slice(0, NAME_MAX), score: g.score });
+    };
+    form.addEventListener("submit", (e) => (e.preventDefault(), send()));
+    showSheet({
+        title: "New high score",
+        body: form,
+        actions: [
+            { label: "Submit", kbd: "Enter", primary: true, action: send },
+            { label: "Skip", kbd: "Esc", action: () => (closeSheet(), refocus()) },
+        ],
+        onBack: () => (closeSheet(), refocus()),
+    });
+    input.focus({ preventScroll: true });
+    input.select();
 }
 
 function howTo(then?: () => void) {
@@ -333,8 +420,7 @@ function onEvent(e: GameEvent, d: EventData) {
     else if (e === "shield") {
         message(d.kind === "pickup" ? "Shield cell: +1 shield" : g.shields >= 6 ? "Shields full" : "Bonus shield");
         if (d.kind === "pickup") navigator.vibrate?.(40);
-    }
-    else if (e === "miss") {
+    } else if (e === "miss") {
         message(d.value ? "You flew past the port" : "Torpedo hit the wall");
         flash("hit");
     } else if (e === "die") {
@@ -349,6 +435,7 @@ function onEvent(e: GameEvent, d: EventData) {
     if (e === "over") {
         record(g.score, g.n);
         showPause("over");
+        if (board.enabled) offerScore(g);
     }
 }
 
@@ -412,7 +499,9 @@ function toggleCamera() {
 
 function waveFacts(g: Game) {
     const w = g.wave;
-    const turrets = w.surface ? `${w.d.bunkers} bunkers${w.d.towers ? ` · ${w.d.towers} towers` : ""}` : "no surface run";
+    const turrets = w.surface
+        ? `${w.d.bunkers} bunkers${w.d.towers ? ` · ${w.d.towers} towers` : ""}`
+        : "no surface run";
     const obstacles = w.trench.items.filter((i) => i.kind !== "wallgun" && i.kind !== "mine").length;
     const mod = w.mod ? ` · ${MODIFIER_NAME[w.mod]}` : "";
     return `${w.d.spaceSeconds}s dogfight · ${turrets} · ${obstacles} trench obstacles${mod}`;
@@ -500,7 +589,7 @@ function inMenu() {
 
 function wireEvents() {
     addEventListener("keydown", (e) => {
-        if (e.repeat) return;
+        if (e.repeat || (e.target instanceof HTMLInputElement && e.code !== "Escape")) return;
         if (e.code === "Escape" || (e.code === "KeyP" && !sheetOpen())) {
             if (menuBack()) return;
             if (game && game.phase !== "over") togglePause();

@@ -6,7 +6,7 @@
  *   score) and show the best score, and remembers the few options the pause / options screens set.
  *
  * Operations
- *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist }, merged over defaults
+ *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, name }, merged over defaults
  *     so new fields never break an old save.
  *   - record(score, n): raises best and reached; writes only when something changed.
  *   - markHelpSeen(): first-run How to play is shown once.
@@ -32,6 +32,8 @@ export interface Save {
     camera: CameraMode;
     /** Aim assist bends lasers toward targets near your line (the default on touch screens). */
     assist: boolean;
+    /** The last name signed on the online high-score board (db/scores.ts). */
+    name: string;
 }
 
 const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
@@ -39,7 +41,15 @@ const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)
 export const save: Save = load();
 
 function load(): Save {
-    const base: Save = { best: 0, reached: 0, seenHelp: false, autofire: coarse, camera: "chase", assist: coarse };
+    const base: Save = {
+        best: 0,
+        reached: 0,
+        seenHelp: false,
+        autofire: coarse,
+        camera: "chase",
+        assist: coarse,
+        name: "",
+    };
     try {
         return { ...base, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
     } catch {
@@ -67,7 +77,7 @@ export function markHelpSeen() {
     write();
 }
 
-export function setOption<K extends "autofire" | "camera" | "assist">(key: K, value: Save[K]) {
+export function setOption<K extends "autofire" | "camera" | "assist" | "name">(key: K, value: Save[K]) {
     save[key] = value;
     write();
 }
