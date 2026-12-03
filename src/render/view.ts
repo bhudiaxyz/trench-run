@@ -389,7 +389,14 @@ export class View {
         // compile() skips invisible objects; show the explosion's parts for the pass.
         const hidden = [...this.deathStar.hiddenObjects(), this.shadow];
         for (const o of hidden) o.visible = true;
-        await this.renderer.compileAsync(this.scene, this.camera);
+        // A context loss mid-compile makes three's readiness poll throw (restore drops its material
+        // records) and its promise never settles; stop waiting then, the restored context recompiles on use.
+        const el = this.renderer.domElement;
+        let onLost = () => {};
+        const lost = new Promise<void>((r) => (onLost = r));
+        el.addEventListener("webglcontextlost", onLost, { once: true });
+        await Promise.race([this.renderer.compileAsync(this.scene, this.camera), lost]);
+        el.removeEventListener("webglcontextlost", onLost);
         for (const o of hidden) o.visible = false;
         this.composer.render();
         this.effects.clear();
@@ -730,10 +737,15 @@ export class View {
      */
     private updateDive(game: Game) {
         const stage = game.stage;
-        // Onto the surface: u runs 0..1 over the approach; bump = sin(pi u) drives the camera swoop,
-        // FOV rush and streak surge.
-        this.approachU = stage === "approach" ? clamp(game.stageT / APPROACH_SECONDS, 0, 1) : 0;
-        const bump = Math.sin(Math.PI * this.approachU);
+        // Onto the surface: u runs 0..1 over the approach; bump = sin(pi u) drives the streak surge.
+        // The swoop is lopsided: dive peaks at 45% and is gone by 85%, so the last stretch is level
+        // flight over the arriving plating; zoom holds tight through the middle and lets go by the cut;
+        // flare skims the camera lower and lifts the nose a touch as it levels out.
+        const u = (this.approachU = stage === "approach" ? clamp(game.stageT / APPROACH_SECONDS, 0, 1) : 0);
+        const bump = Math.sin(Math.PI * u);
+        const dive = u < 0.45 ? smooth(0, 0.45, u) : 1 - smooth(0.45, 0.85, u);
+        const zoom = smooth(0.05, 0.5, u) * (1 - smooth(0.7, 1, u));
+        const flare = Math.sin(Math.PI * smooth(0.65, 1, u));
         // Into the trench. The trench is cut into the surface: its floor sits TRENCH_DEPTH below the
         // plating. Before the entrance the whole trench is drawn that much lower, so you look down into
         // the slot; just past it the ship drops in (p 0 -> 1) as the trench rises around it to its game
@@ -752,11 +764,11 @@ export class View {
         this.pullDrop = PULL_DROP * climb;
         this.trenchY = -TRENCH_DEPTH * (1 - p) - this.pullDrop;
         this.plateY = inTrenchStage ? TRENCH_DEPTH * p - this.pullDrop : 0;
-        this.diveLift = 2.4 * bump + 3 * tb + 1.5 * watch;
-        this.diveLook = 7 * bump + 9 * tb - 6 * watch;
+        this.diveLift = 2.4 * dive - 0.9 * flare + 3 * tb + 1.5 * watch;
+        this.diveLook = 7 * dive - 1.6 * flare + 9 * tb - 6 * watch;
         // The approach zooms in toward the surface (narrower); the trench dive and the pull-out widen.
-        this.diveFov = -8 * bump + 7 * tb + 4 * watch;
-        this.diveRoll = 0.1 * Math.sin(2 * Math.PI * this.approachU);
+        this.diveFov = -15 * zoom + 7 * tb + 4 * watch;
+        this.diveRoll = 0.1 * Math.sin(2 * Math.PI * u);
         // Nose down as it drops into the slot, then level; nose up as it climbs out.
         this.divePitch = -0.45 * Math.sin(Math.PI * p) + 0.45 * Math.sin(Math.PI * climb);
         this.diveRush = 70 * bump + 50 * tb;
