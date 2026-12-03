@@ -38,7 +38,8 @@ export interface ScoreRow {
 
 /** Matches the username check in db/high_scores.sql. */
 export const NAME_MAX = 16;
-const LEVEL_MAX = 32;
+/** Matches the level_reached check in db/high_scores.sql. */
+const LEVEL_MAX = 64;
 
 /**
  * The REST endpoint, or "" (offline) unless both settings are filled in: missing, blank, or a URL
