@@ -290,7 +290,7 @@ async function offerScore(g: Game) {
         if (!name) return input.focus();
         setOption("name", name);
         try {
-            await board.submit(name, g.score, `Wave ${g.n + 1}`);
+            await board.submit(name, g.score, `Wave ${g.n + 1} - ${g.wave.name}`);
         } catch (err) {
             console.warn(err);
         }

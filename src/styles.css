@@ -1102,7 +1102,7 @@ dl.bindings dd {
 .scores li {
     counter-increment: rank;
     display: grid;
-    grid-template-columns: 2.2em 1fr auto 5.5em;
+    grid-template-columns: 2.2em minmax(0, 1fr) minmax(0, 1.4fr) 5.5em;
     gap: 10px;
     align-items: baseline;
     text-align: left;
@@ -1123,6 +1123,8 @@ dl.bindings dd {
     font-style: normal;
     font-size: 12px;
     color: var(--dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 .scores b {
