@@ -25,6 +25,7 @@ import {
     type Stage,
 } from "../src/core/game.ts";
 import { SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
+import { addLocalScore, LOCAL_MAX, localQualifies, save } from "../src/core/save.ts";
 import { freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
 
 let failed = 0;
@@ -300,6 +301,21 @@ section("12. Shield cells: some dogfights carry one; flying through it gives a s
     // The autopilot (it flies the attract mode) picks a wave's cell up.
     const f = fly(n, 1);
     ok((f.events.pickup ?? 0) === 1, `the autopilot collects the wave's cell (${f.events.pickup ?? 0})`);
+}
+
+section("13. The local High scores table: best first, ties to the earlier run, the top ten kept");
+{
+    save.scores = [];
+    ok(!localQualifies(0), "a zero score never makes the table");
+    for (let i = 0; i < LOCAL_MAX + 2; i++) addLocalScore(`p${i}`, (i % 5) * 100 + 100, "Wave 1", `2026-01-${10 + i}`);
+    ok(save.scores.length === LOCAL_MAX, `the table keeps the top ${LOCAL_MAX} (${save.scores.length})`);
+    const sc = save.scores.map((r) => r.score);
+    ok(sc.every((v, i) => i === 0 || sc[i - 1] >= v), `best first (${sc.join(" ")})`);
+    ok(save.scores[0].username === "p4", `a tie goes to whoever got there first (${save.scores[0].username})`);
+    ok(!localQualifies(sc[sc.length - 1]), "equalling the lowest score doesn't knock it off");
+    ok(addLocalScore("x", 50, "Wave 1") === undefined, "too low a score isn't added");
+    ok(addLocalScore("top", 9999, "Wave 9")?.username === "top" && save.scores[0].username === "top", "a new best goes to the top");
+    ok(save.scores.length === LOCAL_MAX, "still ten after a new best");
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

@@ -347,15 +347,19 @@ gold capitals with a glow over a gold rule, the tagline is tilted back slightly 
 buttons, panels and the wave card are square black glass edged in thin gold rules, with wide-tracked
 uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
 
- Continue, New game, Wave select, High scores,
+ Continue, New game, Wave select, High scores, Hall of fame,
 How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
-camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options) lives in
+camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores) lives in
 `localStorage` under `tr-save`.
 
-**Online high scores.** With `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set at build time, the
-menu's High scores shows the board and a game over that makes the top ten asks for a call sign
-(remembered in `tr-save` as `name`). Without them the game is offline: High scores says so, and
-nothing is sent. `src/db/scores.ts` is
+**Two score tables.** High scores is this device's top ten (`save.scores`, the same row shape as the
+online table; `localQualifies()` / `addLocalScore()` in `core/save.ts`, checked in `scripts/check.ts`).
+The Hall of Fame is everyone's top ten, online. A game over that makes either asks once for a call
+sign (remembered in `tr-save` as `name`) and signs every table it made, then shows the Hall of Fame if
+it made that, else High scores; Skip still keeps the run on this device, under the last name used.
+The Hall of Fame needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` at build time; without them
+it says it isn't available, nothing is sent, and High scores works as before. Same layout as
+bedrock-dash. `src/db/scores.ts` is
 game-agnostic and dependency-free, meant to be copied as-is into the other games: `scoreboard(schema,
 limit)` gives `top()`, `qualifies()` and `submit()` over PostgREST, with the key in `apikey` only (so
 `sb_publishable_…` keys work) and `Accept-Profile` / `Content-Profile` picking the game's schema.
