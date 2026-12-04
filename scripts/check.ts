@@ -38,9 +38,9 @@ import {
 } from "../src/core/game.ts";
 import { FIRST_CHASERS, FIRST_FORMATIONS, FIRST_HUNTERS } from "../src/core/difficulty.ts";
 import { BOOST, ROLL_CD, ROLL_SECONDS, SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
-import { addLocalScore, addMedals, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local.ts";
+import { addLocalScore, addMedals, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local_scores.ts";
 import { ACE_SECONDS, MARKSMAN_SHOTS, medalsFor } from "../src/core/medals.ts";
-import { GHOST_STEP, decodeGhost, ghostAt, Recorder } from "../src/store/ghost.ts";
+import { GHOST_STEP, decodeGhost, ghostAt, Recorder } from "../src/store/local_ghosts.ts";
 import { dailySalt, freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
 
 let failed = 0;

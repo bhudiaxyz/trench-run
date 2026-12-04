@@ -14,7 +14,7 @@
  *   - recordDaily(day, score): today's best daily-challenge score (a new day starts from zero).
  *   - addMedals(ids): counts the medals a wave earned (core/medals.ts).
  *   - localQualifies(score) / addLocalScore(name, score, level): this device's High scores table
- *     (the top LOCAL_MAX runs; the online Hall of Fame is store/remote.ts).
+ *     (the top LOCAL_MAX runs; the online Hall of Fame is store/remote_scores.ts).
  *
  * Highlights
  *   - Every read and write is try / caught (private mode, quota): progress is nice to have,
@@ -23,7 +23,7 @@
  * See also: main.ts (menu, game over); CONTRIBUTING.md "17. UI, menus and progress".
  */
 import type { MedalId } from "../core/medals";
-import type { ScoreRow } from "./remote";
+import type { ScoreRow } from "./remote_scores";
 
 const KEY = "tr-save";
 

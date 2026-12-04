@@ -17,12 +17,12 @@
  *   - waveFacts(game): the wave intro's one-line summary.
  *   - bindings(): the controls table (player/input.ts HELP), escaped.
  *
- * See also: ui/menu.ts (sheets, buttons), store/local.ts (options), main.ts; CONTRIBUTING.md "17. UI, menus
+ * See also: ui/menu.ts (sheets, buttons), store/local_scores.ts (options), main.ts; CONTRIBUTING.md "17. UI, menus
  * and progress".
  */
 import type { Game } from "../core/game";
 import { MEDALS, type MedalId } from "../core/medals";
-import { markHelpSeen, save, setOption } from "../store/local";
+import { markHelpSeen, save, setOption } from "../store/local_scores";
 import { isMuted, toggleMute } from "../fx/audio";
 import { HELP } from "../player/input";
 import { animatePreviews } from "../render/preview";

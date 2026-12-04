@@ -13,7 +13,7 @@
  *   - showMenu() / startRun(n, salt, practice): switch between the splash menu and a run. Continue
  *     starts at the deepest wave reached; Wave select lists every one reached so far; Daily challenge
  *     flies today's layouts from wave 1 (salt = dailySalt(), best kept per day), racing the day's best
- *     run as a ghost (store/ghost.ts); Trench practice flies a reached wave's trench over and over,
+ *     run as a ghost (store/local_ghosts.ts); Trench practice flies a reached wave's trench over and over,
  *     with nothing recorded; Medals lists the medals earned (core/medals.ts).
  *   - Screens (How to play, Options, Wave select, the pause panel): ui/screens.ts. High scores, Hall
  *     of fame and the game-over name prompt: ui/scores.ts.
@@ -47,8 +47,8 @@ import { autopilot } from "./core/bot";
 import { Game, type GameEvent, type EventData, type Stage } from "./core/game";
 import { applyUiColors } from "./core/palette";
 import { medalsFor } from "./core/medals";
-import { ghostAt, loadGhost, Recorder, saveGhost, type GhostTrack } from "./store/ghost";
-import { addMedals, record, recordDaily, save, setOption } from "./store/local";
+import { ghostAt, loadGhost, Recorder, saveGhost, type GhostTrack } from "./store/local_ghosts";
+import { addMedals, record, recordDaily, save, setOption } from "./store/local_scores";
 import {
     isMuted,
     setEngine,
@@ -111,7 +111,7 @@ let startN = 0;
 /** The run's wave seed salt: 0 the campaign, dailySalt() a daily challenge (Play again keeps it). */
 let startSalt = 0;
 let startPractice = false;
-/** A daily run's track as it is flown, and the day's best run to race (store/ghost.ts). */
+/** A daily run's track as it is flown, and the day's best run to race (store/local_ghosts.ts). */
 let recorder: Recorder | null = null;
 let ghost: GhostTrack | null = null;
 const ghostPos = { x: 0, y: 0 };

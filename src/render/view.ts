@@ -19,7 +19,7 @@
  *   - warmup(): compile every shader before play.
  *   - cockpit: camera mode (false chase, true first person). threat: 0..1, how close a blocking
  *     obstacle on the ship's line is (main.ts ticks a warning sound from it).
- *   - setGhost(p): the daily challenge's ghost (store/ghost.ts) at p, or hidden (null).
+ *   - setGhost(p): the daily challenge's ghost (store/local_ghosts.ts) at p, or hidden (null).
  *
  * Highlights
  *   - Obstacles on a collision course glow red and pulse (an idea from KR48VR/deathstar-trench-run).

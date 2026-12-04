@@ -2,7 +2,7 @@
  * Scores — the two top-ten tables and the game-over name prompt.
  *
  * Purpose
- *   High scores on this device (store/local.ts) and the online Hall of Fame (store/remote.ts, schema
+ *   High scores on this device (store/local_scores.ts) and the online Hall of Fame (store/remote_scores.ts, schema
  *   trench_run), shown as menu sheets; at game over one name prompt signs whichever the score makes.
  *
  * Operations
@@ -21,10 +21,10 @@
  * Highlights
  *   - Names and levels go into the markup through esc(); played_at is kept in a hidden <time>.
  *
- * See also: ui/menu.ts (sheets), store/remote.ts, store/local.ts; CONTRIBUTING.md "17. UI, menus and progress".
+ * See also: ui/menu.ts (sheets), store/remote_scores.ts, store/local_scores.ts; CONTRIBUTING.md "17. UI, menus and progress".
  */
-import { addLocalScore, localQualifies, save, setOption } from "../store/local";
-import { NAME_MAX, scoreboard, type ScoreRow } from "../store/remote";
+import { addLocalScore, localQualifies, save, setOption } from "../store/local_scores";
+import { NAME_MAX, scoreboard, type ScoreRow } from "../store/remote_scores";
 import { closeSheet, esc, sheetOpen, showSheet } from "./menu";
 
 /** The online Hall of Fame: schema trench_run on the shared games project. */

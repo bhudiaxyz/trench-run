@@ -3,7 +3,7 @@
  *
  * Purpose
  *   A daily run records where the ship was, per wave, GHOST_STEP apart. When the run sets the day's
- *   best (store/local.ts recordDaily), its track is kept, and the next daily run that day shows it as
+ *   best (store/local_scores.ts recordDaily), its track is kept, and the next daily run that day shows it as
  *   a translucent X-wing (render/view.ts setGhost) to race.
  *
  * Operations
@@ -21,7 +21,7 @@
  *     about 2.4 KB a minute of flying, capped at MAX_SECONDS.
  *   - Every storage call is try / caught: a ghost is a nicety.
  *
- * See also: main.ts (records daily runs, sets the view's ghost), store/local.ts, render/view.ts.
+ * See also: main.ts (records daily runs, sets the view's ghost), store/local_scores.ts, render/view.ts.
  */
 import { TICK } from "../core/physics";
 

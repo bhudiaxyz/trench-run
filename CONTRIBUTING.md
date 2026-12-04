@@ -79,9 +79,10 @@ ui/              hud.ts, menu.ts, screens.ts (How to play, Options, Wave select,
                  feedback.ts (events to HUD), threats.ts (threat markers), targeting.ts (the trench's
                  range readout), results.ts (the wave card), scores.ts (High scores, Hall of Fame, the
                  name prompt)
-store/           persistence: local.ts (localStorage progress, options, High scores, daily best,
-                 medals), ghost.ts (the daily challenge's best run, flown again as a ghost), remote.ts
-                 (the online Hall of Fame over Supabase's REST API; game-agnostic; db/high_scores.sql)
+store/           persistence: local_scores.ts (localStorage progress, options, High scores, daily best,
+                 medals), local_ghosts.ts (the daily challenge's best run, flown again as a ghost),
+                 remote_scores.ts (the online Hall of Fame over Supabase's REST API; game-agnostic;
+                 db/high_scores.sql)
 main.ts          composition root: state, run flow, the frame loop, input wiring
 ```
 
@@ -320,7 +321,7 @@ up to `HYPER_RUSH` and the view widens by `HYPER_FOV`; the next wave starts mid-
 back over `HYPER_OUT` (0.7 s). Not in trench practice, not on a fresh run or a restart, and not under
 `prefers-reduced-motion`. Boosting widens the view by `BOOST_FOV` (4).
 
-**The ghost.** A daily run records the ship's path (`store/ghost.ts`: two bytes a sample, 20 a
+**The ghost.** A daily run records the ship's path (`store/local_ghosts.ts`: two bytes a sample, 20 a
 second, per wave, under `tr-ghost`, apart from `tr-save`); a run that sets the day's best keeps it,
 and later daily runs that day show it as a translucent X-wing (`View.setGhost`) to race. A position
 track rather than inputs: no second simulation, and analog input needs no quantising.
@@ -483,13 +484,13 @@ The wave-complete card (`ui/results.ts`, a status region) shows the wave's stats
 the run's state and flow.
 
 **Two score tables.** High scores is this device's top ten (`save.scores`, the same row shape as the
-online table; `localQualifies()` / `addLocalScore()` in `store/local.ts`, checked in `scripts/check.ts`).
+online table; `localQualifies()` / `addLocalScore()` in `store/local_scores.ts`, checked in `scripts/check.ts`).
 The Hall of Fame is everyone's top ten, online. A game over that makes either asks once for a call
 sign (remembered in `tr-save` as `name`) and signs every table it made, then shows the Hall of Fame if
 it made that, else High scores (`ui/scores.ts`); Skip still keeps the run on this device, under the last name used.
 The Hall of Fame needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` at build time; without them
 it says it isn't available, nothing is sent, and High scores works as before. Same layout as
-bedrock-dash. `src/store/remote.ts` is
+bedrock-dash. `src/store/remote_scores.ts` is
 game-agnostic and dependency-free, meant to be copied as-is into the other games: `scoreboard(schema,
 limit)` gives `top()`, `qualifies()` and `submit()` over PostgREST, with the key in `apikey` only (so
 `sb_publishable_…` keys work) and `Accept-Profile` / `Content-Profile` picking the game's schema.

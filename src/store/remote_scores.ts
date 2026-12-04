@@ -24,7 +24,7 @@
  *   - The anon key is public (it is in the built JavaScript); db/high_scores.sql lets it read
  *     and insert only. Requests fail with an Error after 8 s; callers decide what to show.
  *
- * See also: db/high_scores.sql; ui/scores.ts (game over, the Hall of Fame sheet); store/local.ts
+ * See also: db/high_scores.sql; ui/scores.ts (game over, the Hall of Fame sheet); store/local_scores.ts
  *   (this device's table, the same ScoreRow); the family-tree
  *   project's src/data/source.ts (same REST conventions).
  */

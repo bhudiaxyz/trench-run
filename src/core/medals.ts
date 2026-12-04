@@ -3,7 +3,7 @@
  *
  * Purpose
  *   Small goals beyond the score: fly a wave untouched, shoot straight, catch the hunter fast, use
- *   the Force. The wave-complete card shows the ones a wave earned; store/local.ts counts them, and
+ *   the Force. The wave-complete card shows the ones a wave earned; store/local_scores.ts counts them, and
  *   the Medals sheet lists them all.
  *
  * Operations
@@ -13,7 +13,7 @@
  * Highlights
  *   - Pure, no DOM: scripts/check.ts asserts each rule.
  *
- * See also: core/game.ts (WaveStats), ui/results.ts, ui/screens.ts (medalsSheet), store/local.ts.
+ * See also: core/game.ts (WaveStats), ui/results.ts, ui/screens.ts (medalsSheet), store/local_scores.ts.
  */
 import type { WaveStats } from "./game";
 
