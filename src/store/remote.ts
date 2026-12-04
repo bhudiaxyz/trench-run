@@ -1,5 +1,5 @@
 /**
- * Scores — an online high-score board on the shared games Supabase project, through its REST API.
+ * Remote scores — an online high-score board on the shared games Supabase project, through its REST API.
  *
  * Purpose
  *   Loads the top scores and adds new ones. Game-agnostic and dependency-free, so the same
@@ -24,7 +24,8 @@
  *   - The anon key is public (it is in the built JavaScript); db/high_scores.sql lets it read
  *     and insert only. Requests fail with an Error after 8 s; callers decide what to show.
  *
- * See also: db/high_scores.sql; main.ts (game over, High scores sheet); the family-tree
+ * See also: db/high_scores.sql; ui/scores.ts (game over, the Hall of Fame sheet); store/local.ts
+ *   (this device's table, the same ScoreRow); the family-tree
  *   project's src/data/source.ts (same REST conventions).
  */
 export interface ScoreRow {

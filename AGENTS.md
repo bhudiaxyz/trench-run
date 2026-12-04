@@ -20,7 +20,7 @@ Instructions for coding agents working in this repository. Explicit user instruc
 - The chrome is space-opera, and must stay distinct from Mayhem Miner (no Press Start 2P, no Inter, no rounded pixel panels): Michroma for display text, News Cycle for body text, hollow gold capitals for titles, square black-glass panels with thin gold rules, wide-tracked uppercase labels. UI colours are `COLORS.ui` in `core/palette.ts`, written to CSS variables; `src/styles.css` holds the chrome. Use original styling, not film logos, typefaces or text.
 - The chase camera keeps the level centred: it looks straight down -z and follows the ship across only by `FOLLOW_X`; `reframe()` widens the view on tall screens so the whole flight box fits. Keep `9 * (1 - FOLLOW_X) + 1.2 <= needHalfW` if either changes.
 - Rendering quality is tiered (`render/tier.ts`); test with `?tier=high|mobile-high|mid|low`. The touch layout comes from `pointer: coarse` CSS in `src/styles.css`: a control strip below the view in portrait, mirrored gutters in landscape.
-- Keep the `tr-save` localStorage format backward-compatible (`core/save.ts`). Don't invalidate players' progress.
+- Keep the `tr-save` localStorage format backward-compatible (`store/local.ts`). Don't invalidate players' progress.
 - All art, names, sound and music are original and procedural. Don't copy assets, music or text from films or existing games.
 
 ## Working

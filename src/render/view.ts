@@ -14,7 +14,7 @@
  *     poses every entity (pooled models, instanced fireballs and lasers), scrolls the terrain, drives the
  *     backdrop per stage (Death Star, message, planet), moves the camera and renders.
  *   - event(e, data, game): turns a GameEvent into effects: explosions, sparks, shake.
- *   - project(x, y, z): world to screen, for floating score text.
+ *   - project(x, y, z, out?): world to screen, for floating score text and the threat markers.
  *   - degrade(): one step down in quality for the Governor (resolution, then bloom, then dust).
  *   - warmup(): compile every shader before play.
  *   - cockpit: camera mode (false chase, true first person). threat: 0..1, how close a blocking
@@ -28,6 +28,11 @@
  *   - Feedback voxels: a contact shadow under the ship, glowing scorches where bolts land on the
  *     surface, wall-gun muzzle flares, trench strips that strobe red as the port nears, and smoke
  *     and sparks from a ship down to two shields or fewer. Ion storm waves pull the fog in.
+ *   - Hits: laser strikes throw streaks back toward the shooter; craft and turrets that have taken a
+ *     hit smoke and spark; the hunter trails red; a lost shield flashes a voxel shell round the ship.
+ *   - Motion: the engines flare with the stick and the roll, the ship spins through an evasive roll,
+ *     the trench's floor lights streak with speed and the view widens on the run to the port, and the
+ *     finale's camera drifts back and round (all eased to zero at the ends; none with reduced motion).
  *   - Distance fade: a near-black fog (FADE_NEAR..FADE_FAR), so the far play field is dim and
  *     brightens as it closes in; deeper (DEEP_NEAR..DEEP_FAR) over the surface and in the trench,
  *     eased between stages. The sky, planet and Death Star opt out of fog.
@@ -45,10 +50,10 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, type Ent, type EntKind, type EventData, type Game, type GameEvent } from "../core/game";
+import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, isEnemy, type Ent, type EntKind, type EventData, type Game, type GameEvent } from "../core/game";
 import { clamp, lerp, smooth } from "../core/math";
 import { COLORS, type Sector } from "../core/palette";
-import { SHIP_R } from "../core/physics";
+import { ROLL_SECONDS, SHIP_R, VMAX_X, VMAX_Y } from "../core/physics";
 import { Effects } from "../fx/effects";
 import { DeathStar, DustField, SpaceSky, VoxelPlanet, VoxelText } from "./backdrop";
 import {
@@ -65,12 +70,21 @@ import {
 } from "./models";
 import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField } from "./terrain";
 import type { TierSettings } from "./tier";
-import { blend, disposeObject, hdr, idlePose, instanced, type Character, type PoseState } from "./voxel";
+import { blend, cubesMesh, disposeObject, hdr, idlePose, instanced, type Character, type Cube, type PoseState } from "./voxel";
 
 const BLOOM_STRENGTH = 0.85;
 /** A craft's death briefly lifts the bloom by up to this, decaying at PUNCH_DECAY per second. */
 const PUNCH_MAX = 0.6;
 const PUNCH_DECAY = 9;
+/** The shield shell's fade per second after a lost shield, and how many voxels make it. */
+const SHELL_FADE = 3.2;
+const SHELL_CUBES = 140;
+/** The run to the port widens the view by up to PORT_FOV degrees over the last PORT_RUSH units. */
+const PORT_FOV = 6;
+const PORT_RUSH = 160;
+/** The finale camera's drift: sideways and back, at its widest (eased in and out with the watch). */
+const FINALE_DRIFT_X = 5;
+const FINALE_DRIFT_Z = 6;
 const FOV = 58;
 const SHIP_SCALE = 0.8;
 const MAX_SHOTS = 64;
@@ -116,6 +130,8 @@ const BLAST_COLOR: Partial<Record<EntKind, number>> = {
     mine: COLORS.impLens,
     fireball: COLORS.fireball,
 };
+/** The hunter's engine trail (core/game.ts: a lone, fast TIE). */
+const HUNTER_COLOR = 0xff3a30;
 const BLAST_SCALE: Partial<Record<EntKind, number>> = {
     tie: 1,
     interceptor: 0.9,
@@ -145,6 +161,15 @@ interface Live {
     glow?: THREE.MeshBasicMaterial[];
 }
 
+
+/** A point on the canvas, in CSS pixels; visible when it is in front of the camera and on screen. */
+export interface ScreenPoint {
+    x: number;
+    y: number;
+    visible: boolean;
+}
+/** View.project's shape, for the HUD modules that place things over the canvas. */
+export type Projector = (x: number, y: number, z: number, out?: ScreenPoint) => ScreenPoint;
 
 export class View {
     readonly renderer: THREE.WebGLRenderer;
@@ -191,6 +216,13 @@ export class View {
     private shake = 0;
     /** Extra bloom strength from a recent explosion. */
     private punch = 0;
+    /** The shield shell round the ship after a hit: 1 just hit .. 0 gone. */
+    private shellK = 0;
+    private shell: THREE.InstancedMesh;
+    /** Extra field of view on the run to the port, and the finale camera's drift (see updateDive). */
+    private rushFov = 0;
+    private driftX = 0;
+    private driftZ = 0;
     private trailFlip = 0;
     private lastStage = "";
     private boomClock = 0;
@@ -254,6 +286,17 @@ export class View {
         }
         this.shadow.visible = false;
         this.scene.add(this.shadow);
+        // The shield shell: voxels spread evenly over an ellipsoid round the ship (a Fibonacci sphere).
+        const cubes: Cube[] = [];
+        const ga = Math.PI * (3 - Math.sqrt(5));
+        for (let i = 0; i < SHELL_CUBES; i++) {
+            const yy = 1 - (2 * (i + 0.5)) / SHELL_CUBES,
+                rr = Math.sqrt(1 - yy * yy);
+            cubes.push({ x: Math.cos(ga * i) * rr * 10, y: yy * 10, z: Math.sin(ga * i) * rr * 10, c: hdr(COLORS.torpedo, 1.2) });
+        }
+        this.shell = cubesMesh(cubes, 0.08, true);
+        this.shell.visible = false;
+        this.scene.add(this.shell);
 
         // Aim reticle and the port's lock marker: square brackets of glowing bars.
         const bar = (w: number, h: number, x: number, y: number, g: THREE.Group, c: number) => {
@@ -388,7 +431,7 @@ export class View {
     /** Compile every shader in the scene, and render once through the composer, before play. */
     async warmup() {
         // compile() skips invisible objects; show the explosion's parts for the pass.
-        const hidden = [...this.deathStar.hiddenObjects(), this.shadow];
+        const hidden = [...this.deathStar.hiddenObjects(), this.shadow, this.shell];
         for (const o of hidden) o.visible = true;
         // A context loss mid-compile makes three's readiness poll throw (restore drops its material
         // records) and its promise never settles; stop waiting then, the restored context recompiles on use.
@@ -404,15 +447,18 @@ export class View {
     }
 
     /** World position to screen pixels in the host (for floating text). */
-    project(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
-        const v = new THREE.Vector3(x, y, z).project(this.camera);
+    /** World to canvas pixels, into `out` (no allocation: the threat markers call it every frame). A point
+     *  behind the camera is mirrored, so it still lies on the side of the screen it is on. */
+    project(x: number, y: number, z: number, out: ScreenPoint = { x: 0, y: 0, visible: false }): ScreenPoint {
+        const v = this.projV.set(x, y, z).project(this.camera);
         const el = this.renderer.domElement;
-        return {
-            x: ((v.x + 1) / 2) * el.clientWidth,
-            y: ((1 - v.y) / 2) * el.clientHeight,
-            visible: v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1,
-        };
+        const k = v.z > 1 ? -1 : 1;
+        out.x = ((k * v.x + 1) / 2) * el.clientWidth;
+        out.y = ((1 - k * v.y) / 2) * el.clientHeight;
+        out.visible = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
+        return out;
     }
+    private projV = new THREE.Vector3();
 
     // ---- Sector ------------------------------------------------------------------------------------
 
@@ -457,20 +503,22 @@ export class View {
             if (d.kind === "wallgun") fx.ring(d.x * 0.92, d.y, d.z, COLORS.warn, 0.6);
         } else if (e === "impact") {
             const h = this.surface.heightAt(d.x, d.z, game.scroll);
-            fx.sparks(d.x, h, d.z, COLORS.laser, 3);
+            fx.hitSparks(d.x, h, d.z, COLORS.laser, 3);
             fx.scorch(d.x, h + 0.02, d.z, COLORS.fireball, game.speed);
         } else if (e === "pop") {
-            fx.sparks(d.x, d.y, d.z, COLORS.fireball, 8);
+            fx.hitSparks(d.x, d.y, d.z, COLORS.fireball, 8);
             fx.ring(d.x, d.y, d.z, COLORS.fireball, 0.8);
         } else if (e === "kill") {
             const k = d.kind ?? "tie";
-            const fighter = k === "tie" || k === "interceptor" || k === "bomber" || k === "vader";
+            const fighter = isEnemy(k);
             (fighter ? fx.fighterBlast : fx.blast).call(fx, d.x, d.y, d.z, BLAST_COLOR[k] ?? COLORS.fireball, BLAST_SCALE[k] ?? 1);
             this.shake = Math.max(this.shake, 0.12 + (BLAST_SCALE[k] ?? 1) * 0.08);
             if (fighter) this.punch = Math.min(PUNCH_MAX, this.punch + 0.2 * (BLAST_SCALE[k] ?? 1));
-        } else if (e === "spark") fx.sparks(d.x, d.y, d.z + 1, COLORS.gold, 6);
+        } else if (e === "spark") fx.hitSparks(d.x, d.y, d.z + 1, COLORS.gold, 6);
+        else if (e === "hurt") fx.hitSparks(d.x, d.y, d.z, BLAST_COLOR[d.kind ?? "tie"] ?? COLORS.gold, 9);
         else if (e === "hit") {
             this.shake = 0.7;
+            this.shellK = 1;
             fx.sparks(game.ship.x, game.ship.y, 0, COLORS.warn, 14);
         } else if (e === "shield" || (e === "bonus" && d.kind === "pickup")) {
             fx.ring(game.ship.x, game.ship.y, 0, COLORS.torpedo, 2.5);
@@ -564,13 +612,17 @@ export class View {
         const blink = s.invuln > 0 && !game.god && Math.floor(t * 14) % 2 === 0;
         this.shipRoot.visible = showShip && !blink;
         this.shipRoot.position.set(sx, sy, 0);
+        // The engines flare with the stick (and hardest through a roll); the ship spins once through a roll.
+        const steer = clamp(Math.hypot(s.vx / VMAX_X, s.vy / VMAX_Y), 0, 1);
+        const rolling = s.roll > 0 ? 1 - s.roll / ROLL_SECONDS : 0;
+        const spin = s.roll > 0 ? s.rollDir * Math.PI * 2 * smooth(0, 1, rolling) : 0;
         const pose: PoseState = {
             dt,
             t,
-            roll: this.roll,
+            roll: this.roll + spin,
             pitch: this.pitch,
             open: this.open,
-            thrust: clamp(0.5 + game.speed / 140, 0.5, 1),
+            thrust: clamp(0.5 + game.speed / 140, 0.5, 1) + 0.35 * steer + (s.roll > 0 ? 0.4 : 0),
             aux: 0,
             flash: s.invuln > 1.2 && !game.god ? 0.7 : 0,
         };
@@ -586,6 +638,16 @@ export class View {
             }
         }
         this.placeShadow(game, sx, sy, showShip);
+        // The shield shell: flashes on a lost shield and fades as it swells.
+        this.shellK = Math.max(0, this.shellK - dt * SHELL_FADE);
+        this.shell.visible = this.shellK > 0 && showShip;
+        if (this.shell.visible) {
+            const g = 1 + 0.25 * (1 - this.shellK);
+            this.shell.position.set(sx, sy, 0);
+            this.shell.scale.set(2.3 * g, 1.2 * g, 2.1 * g);
+            this.shell.rotation.y = t * 1.5;
+            (this.shell.material as THREE.MeshBasicMaterial).opacity = this.shellK * (0.4 + 0.15 * Math.sin(t * 40));
+        }
         this.reticle.visible = game.phase === "play" && (stage === "space" || stage === "surface" || stage === "trench");
         this.reticle.position.set(sx, sy, -22);
         this.reticle.scale.setScalar(2.2 + 0.12 * Math.sin(t * 6));
@@ -668,7 +730,7 @@ export class View {
             const base: PoseState = idlePose(this.t + e.id);
             base.dt = dt;
             base.flash = e.flash > 0 ? 0.6 : 0;
-            if (e.kind === "tie" || e.kind === "interceptor" || e.kind === "bomber" || e.kind === "vader") {
+            if (isEnemy(e.kind)) {
                 g.position.y = y;
                 g.rotation.y = Math.PI;
                 base.roll = clamp((e.x - e.px) * 3.2, -0.8, 0.8);
@@ -707,6 +769,15 @@ export class View {
                 if (on) threat = Math.max(threat, clamp(1 - -z / 60, 0, 1));
             }
             l.c.pose(base);
+            // Damage: a craft or turret that has taken a hit smokes, and now and then sparks; the hunter trails red.
+            if (dt > 0 && (e.hits > 0 || e.hunter)) {
+                const hy = g.position.y + (e.h ? e.h * 0.6 : 0);
+                // Lighter smoke than the player's (it reads against space) and burning embers.
+                if (e.hits > 0 && Math.random() < dt * 16) this.effects.smoke(x + (Math.random() - 0.5) * 1.2, hy + 0.3, z + 0.8, 0.42);
+                if (e.hits > 0 && Math.random() < dt * 12) this.effects.trail(x + (Math.random() - 0.5), hy, z + 0.8, COLORS.fireball);
+                if (e.hits > 0 && Math.random() < dt * 4) this.effects.sparks(x, hy, z + 0.6, COLORS.warn, 2);
+                if (e.hunter && Math.random() < dt * 30) this.effects.trail(x, g.position.y, z + 1.4, HUNTER_COLOR);
+            }
         }
         // Return the models of entities that are gone.
         this.live.forEach((l, id) => {
@@ -778,6 +849,13 @@ export class View {
         // Nose down as it drops into the slot, then level; nose up as it climbs out.
         this.divePitch = -0.45 * Math.sin(Math.PI * p) + 0.45 * Math.sin(Math.PI * climb);
         this.diveRush = 70 * bump + 50 * tb;
+        // The run to the port: the view widens a little as it closes (the strips strobe too).
+        this.rushFov = stage === "trench" && this.portZ !== null ? PORT_FOV * smooth(-PORT_RUSH, -20, this.portZ) : 0;
+        // The finale: once the ship has climbed clear the camera drifts back and to one side, yawing onto
+        // the explosion; it eases home with the watch before the next wave.
+        const drift = smooth(PULL_CLIMB, BOOM_SECONDS, bc) * watch;
+        this.driftX = FINALE_DRIFT_X * drift;
+        this.driftZ = FINALE_DRIFT_Z * drift;
     }
 
     private syncBackdrop(game: Game, dt: number) {
@@ -880,7 +958,9 @@ export class View {
             const near = this.portZ === null ? 0 : clamp(1 - -this.portZ / 160, 0, 1);
             // The on phase saturates early: a partial blend with the bright base strips reads as pink, not red.
             const alarm = REDUCED_MOTION ? near * 0.6 : Math.sin(this.t * 11) > 0 ? Math.min(1, near * 2) : near * 0.15;
-            this.trench.update(game.scroll, game.entryZ, pulse, alarm);
+            // Speed streaks on the floor lights: faster trenches streak more, and the run to the port most.
+            const streak = clamp((game.speed - 50) / 80, 0, 0.7) + 0.3 * near;
+            this.trench.update(game.scroll, game.entryZ, pulse, alarm, streak);
         }
 
         // Dust streaks: the speed field. Stars drift slowly in space; everything rushes by lower down.
@@ -919,6 +999,7 @@ export class View {
             // (every offset is 0 at both ends, so it joins the chase camera seamlessly).
             tp.y += this.diveLift;
             tl.y -= this.diveLook;
+            if (!REDUCED_MOTION) ((tp.x += this.driftX), (tp.z += this.driftZ));
         }
         const k = this.cockpit ? 1 : blend(dt || 0.016, 10);
         this.camPos.lerp(tp, k);
@@ -934,7 +1015,7 @@ export class View {
         const calm = this.cockpit || REDUCED_MOTION;
         c.rotation.z += -this.roll * 0.12 + (calm ? 0 : this.diveRoll);
         // A rush of speed in a dive: the field of view widens, then settles.
-        const fov = this.baseFov + (calm ? 0 : this.diveFov);
+        const fov = this.baseFov + (calm ? 0 : this.diveFov + this.rushFov);
         if (c.fov !== fov) {
             c.fov = fov;
             c.updateProjectionMatrix();

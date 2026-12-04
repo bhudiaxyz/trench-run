@@ -43,8 +43,7 @@ core/    pure rules, no DOM, no three.js (runs headless under Node)
   palette.ts     sectors, colours (pure: HSL to hex done here)
   names.ts       wave names, approach messages
   bot.ts         autopilot: the title-screen attract mode and the tests' pilot
-  save.ts        localStorage progress and options
-  random.ts, noise3.ts   seeded RNG, Perlin fBm; math.ts clamp, lerp, smooth
+  math.ts        clamp, lerp, smooth and the seeded rng; noise3.ts Perlin fBm
 world/waves.ts   procedural generation and the trench validator
 render/          three.js (reads the Game, never writes it)
   view.ts        scene orchestration, cameras, pooling, effects hookup
@@ -53,9 +52,13 @@ render/          three.js (reads the Game, never writes it)
   terrain.ts     surface and trench; preview.ts How-to turntables; tier.ts quality
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
 player/input.ts  keyboard, touch stick and buttons, gamepads
-ui/              hud.ts, menu.ts, scores.ts (High scores, Hall of Fame, the name prompt)
-db/scores.ts     online high scores over Supabase's REST API (game-agnostic; db/high_scores.sql)
-main.ts          composition root
+ui/              hud.ts, menu.ts, screens.ts (How to play, Options, Wave select, pause), feedback.ts
+                 (events to HUD), threats.ts (threat markers), results.ts (the wave card), scores.ts
+                 (High scores, Hall of Fame, the name prompt)
+store/           persistence: local.ts (localStorage progress, options, High scores, daily best),
+                 remote.ts (the online Hall of Fame over Supabase's REST API; game-agnostic;
+                 db/high_scores.sql)
+main.ts          composition root: state, run flow, the frame loop, input wiring
 ```
 
 One-way data flow: `main.ts` feeds `Input` into `Game.update`, the Game emits events, and `View`,
@@ -85,6 +88,10 @@ The flight box is `x in +-9, y in 0.8..7.2` in the open, narrowing to `+-4.4` on
 close round (`Game.boundX`, eased, starting 70 units before the entrance). The camera sits behind
 (chase) or at the canopy (cockpit) and widens its field of view on tall screens so the whole box fits.
 
+**Evasive roll.** `Input.roll` (-1 or 1) starts `ROLL_SECONDS` (0.42 s) of sideways flight at
+`ROLL_SPEED` (1.7) times top speed, then `ROLL_CD` (1.4 s) before the next. Fireballs pass through a
+rolling ship; obstacles, fighters and mines still hit. The validator ignores rolls, so they only add routes.
+
 ## 6. Coordinates and time
 
 World units: the ship is about 2.7 wide; the trench inner walls are at +-6. One voxel is 1/8 unit.
@@ -113,6 +120,15 @@ its midpoint, placed across from its nearest turret. From wave 10 (`FIRST_MODIFI
 waves get a modifier (`Wave.mod`): `ion` (the view's fog far plane drops to `ION_FAR`, 115), `aces`
 (dogfight groups at 60% size, every fighter one hit tougher) or `barrage` (`fireEvery` x 0.8). The
 intro card names it. Neither touches the trench, so the validator is unaffected.
+
+**Hunter.** From wave 4 (`FIRST_HUNTERS`, its own random stream) every dogfight has one hunter
+(`Wave.hunter`): a TIE at `HUNTER_SPEED` (1.35x) with two hit points, worth `POINTS.hunter` (4,000).
+It jinks off the ship's line when it is in your sights, and leaves after `HUNTER_DWELL` (8 s), its
+stay running down `HUNTER_IGNORED` (2x) as fast while you are not chasing it.
+
+**Daily challenge.** `waveFor(n, salt)`: salt 0 is the campaign (its seeds unchanged); the daily
+challenge passes `dailySalt()`, the UTC date as yyyymmdd, so every player gets the same new layouts
+that day at the campaign's difficulty. Each generated trench still goes through the validator.
 
 ## 8. Game rules
 
@@ -146,6 +162,19 @@ gets its depth from per-voxel tone (deep blue on the lower back to pale ice at t
 `core/names.ts`, one per wave in turn) shows on its own HUD line (`#h-cheer`) above the status
 messages, which the port, Force and bonus-shield events overwrite on the same tick.
 
+**Laser heat.** Each volley adds `HEAT_SHOT` (0.12; x `HEAT_ASSIST`, 0.6, with aim assist on), and
+heat cools at `HEAT_COOL` (0.55 a second). At 1 the guns lock (`overheat` event) until heat falls to
+`HEAT_RESUME` (0.45), about a second. Held fire without assist overheats in about three seconds; with
+assist it never does, so touch play (assist and auto-fire on by default) is unaffected. The autopilot
+lets go at 0.85.
+
+**Clean run.** A port hit in a trench attempt that lost no shield scores `POINTS.clean` (5,000), on top
+of the port and any Force bonus.
+
+**Wave stats.** `Game.stats` (`WaveStats`) counts each wave's bolts fired and hits, kills, close calls,
+best combo, shields lost and the score it started from; `load()` starts it fresh. `ui/results.ts`
+shows it in the wave-complete pause.
+
 **Aim assist** (`Game.assist`, 0..1): when a target (fighter, turret, node, wall gun or mine) sits
 within `ASSIST_CONE` (0.09, as |offset| / distance) of the ship's line, between 6 and 110 ahead, each
 bolt gets a sideways velocity toward where it will meet the target, scaled by `assist x (1 - 0.5 x
@@ -153,9 +182,11 @@ progress)`. Ground targets bend in x only and keep the surface dive.
 
 ## 9. Input
 
-Keyboard (arrows or WASD to fly, Space to fire, X, B or Shift for the torpedo, Esc or P to pause, C
-camera, M sound), gamepad (left stick or d-pad; A, RT or RB fire; B, X or LT torpedo; Start pause),
-touch (an analog nipplejs stick, a fire button, a torpedo button that lights on lock). Auto-fire is an
+Keyboard (arrows or WASD to fly, Space to fire, X, B or Shift for the torpedo, a double-tap of left or
+right to roll, Esc or P to pause, C camera, M sound), gamepad (left stick or d-pad; A, RT or RB fire;
+B, X or LT torpedo; LB roll toward the stick; Start pause), touch (an analog nipplejs stick, flicked
+twice to one side to roll, a fire button, a torpedo button that lights on lock). Double taps and
+flicks count within `DOUBLE_TAP_MS` (280 ms). Auto-fire is an
 option (default on for touch) and pauses in the trench so the Force bonus stays possible. Aim assist
 is another (`save.assist`, default on for touch). Losing a shield freezes the run for a 70 ms
 hit-stop (`HIT_STOP` in `main.ts`) under the red edge flash.
@@ -326,7 +357,11 @@ punchy but brief, voxels and particles mixed: a white-hot core that collapses in
 second, a starburst of flak streaks (debris cubes stretched along their velocity), the cube blast, a
 spray of additive pixel sparks (a 900-point pool of square points, cooling white, amber, red), wing
 panels tumbling off as flat slabs, a wider white shockwave and two smaller secondary pops a beat
-later; the view lifts the bloom briefly (`PUNCH_MAX`). The view clears every effect as the surface run and the trench begin, so nothing can carry
+later; the view lifts the bloom briefly (`PUNCH_MAX`). Laser strikes (`hitSparks`) throw hot
+streaks back toward the shooter, on craft and turrets that survive the hit (`hurt` event), shot-down
+fireballs, obstacles and the hull. Anything that has taken a hit (`Ent.hits`) smokes (lighter in
+space), burns and sparks until it dies; the hunter trails red. A lost shield flashes a see-through
+shell of voxels round the ship (`SHELL_CUBES`, fading at `SHELL_FADE`). The view clears every effect as the surface run and the trench begin, so nothing can carry
 over from the stage before (all would have faded anyway: the longest lives about 1.5 s). One
 instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
 point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
@@ -349,19 +384,29 @@ gold capitals with a glow over a gold rule, the tagline is tilted back slightly 
 buttons, panels and the wave card are square black glass edged in thin gold rules, with wide-tracked
 uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
 
- Continue, New game, Wave select, High scores, Hall of fame,
+ Continue, New game, Wave select, Daily challenge, High scores, Hall of fame,
 How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
-camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores) lives in
-`localStorage` under `tr-save`.
+camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores,
+the day's daily-challenge best in `save.daily`) lives in `localStorage` under `tr-save`; new fields merge over defaults, so
+older saves load unchanged.
+
+**HUD additions.** A Guns heat bar in the bottom bar (red and blinking while overheated).
+`ui/threats.ts` marks dangers from a fixed pool of 12 elements: a red diamond on each fireball
+`Game.onCourse()` says will reach the ship within 2 s, red brackets on the hunter, and edge
+chevrons for attacking fighters (or those fireballs) off screen. It is decorative (`aria-hidden`).
+The wave-complete card (`ui/results.ts`, a status region) shows the wave's stats through the
+`BOOM_HOLD` pause and hides as the next wave starts. Game events reach the HUD through
+`ui/feedback.ts`, and the sheets and pause panel live in `ui/screens.ts`, so `main.ts` keeps only
+the run's state and flow.
 
 **Two score tables.** High scores is this device's top ten (`save.scores`, the same row shape as the
-online table; `localQualifies()` / `addLocalScore()` in `core/save.ts`, checked in `scripts/check.ts`).
+online table; `localQualifies()` / `addLocalScore()` in `store/local.ts`, checked in `scripts/check.ts`).
 The Hall of Fame is everyone's top ten, online. A game over that makes either asks once for a call
 sign (remembered in `tr-save` as `name`) and signs every table it made, then shows the Hall of Fame if
 it made that, else High scores (`ui/scores.ts`); Skip still keeps the run on this device, under the last name used.
 The Hall of Fame needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` at build time; without them
 it says it isn't available, nothing is sent, and High scores works as before. Same layout as
-bedrock-dash. `src/db/scores.ts` is
+bedrock-dash. `src/store/remote.ts` is
 game-agnostic and dependency-free, meant to be copied as-is into the other games: `scoreboard(schema,
 limit)` gives `top()`, `qualifies()` and `submit()` over PostgREST, with the key in `apikey` only (so
 `sb_publishable_…` keys work) and `Accept-Profile` / `Content-Profile` picking the game's schema.
@@ -390,7 +435,9 @@ idle suspended. The smoke test checks that a paused run idles and that resuming 
 ## 19. Checks and tooling
 
 - `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield,
-  miss and wave-complete rules, aim assist, combo, near miss, power node, modifiers). No browser needed.
+  miss and wave-complete rules, aim assist, combo, near miss, power node, modifiers, laser heat, the
+  roll, the clean-run bonus, the hunter, wave stats, the daily challenge's seeds and best, and the
+  fireball threat test). No browser needed.
 - `npm run typecheck`, `npm run build`.
 - `python scripts/smoke.py`: browser smoke test on desktop and two phone layouts (Playwright), with a
   screenshot of every stage.

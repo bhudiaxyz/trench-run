@@ -18,8 +18,8 @@
  *     dishes only outside the flight box; trench: conduits, vent boxes and rib frames on the wall
  *     faces), and their panels are tinted in procedural plating patterns (2x2 plates, seam rows).
  *   - setSector(sector): recolours panels and glow from the wave's sector.
- *   - update(scroll, ...): positions the scrolling groups, pulses the glow strips (the trench's turn
- *     red by `alarm` as the exhaust port nears).
+ *   - update(scroll, ...): positions the scrolling groups and pulses the glow strips (the trench's turn
+ *     red by `alarm` as the exhaust port nears; its floor-edge lights stretch into speed streaks by `streak`).
  *   - SurfaceField(gap): with a gap, the rim, the plating either side of the slot the trench is cut
  *     into (TRENCH_SLOT, its edges outlined in glow); the trench floor is TRENCH_DEPTH below it.
  *   - SurfaceField.heightAt(x, z, scroll): the panel top there (contact shadow, bolt scorches).
@@ -277,6 +277,9 @@ export class TrenchField {
     private tiers = TRENCH_DEPTH / 2.4;
     private wallBase: number[] = [];
     private floorBase: number[] = [];
+    /** The floor-edge lights: their strip indices and positions, stretched into speed streaks by update(). */
+    private edges: { i: number; x: number; z: number }[] = [];
+    private streak = 0;
 
     constructor() {
         const clip = [this.plane];
@@ -364,6 +367,7 @@ export class TrenchField {
                     d.position.set(side * (TRENCH_HALF - 0.9), 0.12, z);
                     d.scale.set(0.16, 0.12, CELL * 0.7);
                     d.updateMatrix();
+                    this.edges.push({ i: si, x: d.position.x, z });
                     this.strips.setMatrixAt(si++, d.matrix);
                 }
         }
@@ -401,10 +405,23 @@ export class TrenchField {
     }
 
     private stripBase = new THREE.Color(1, 1, 1);
+    private dummy = new THREE.Object3D();
     private alarmColor = hdr(COLORS.warn, 2.6);
 
-    /** alarm 0..1: the glow strips turn red (the view strobes it as the exhaust port nears). */
-    update(scroll: number, entryZ: number, pulse: number, alarm = 0) {
+    /** alarm 0..1: the glow strips turn red (the view strobes it as the exhaust port nears). streak 0..1:
+     *  the floor-edge lights stretch toward each other into speed lines (only ~100 instances rewritten). */
+    update(scroll: number, entryZ: number, pulse: number, alarm = 0, streak = 0) {
+        if (Math.abs(streak - this.streak) > 0.02) {
+            this.streak = streak;
+            const d = this.dummy;
+            for (const e of this.edges) {
+                d.position.set(e.x, 0.12, e.z);
+                d.scale.set(0.16, 0.12, CELL * (0.7 + 1.5 * streak));
+                d.updateMatrix();
+                this.strips.setMatrixAt(e.i, d.matrix);
+            }
+            this.strips.instanceMatrix.needsUpdate = true;
+        }
         this.group.position.z = scroll % this.period;
         this.plane.constant = entryZ;
         this.stripMat.color.copy(this.stripBase).lerp(this.alarmColor, alarm).multiplyScalar(pulse);

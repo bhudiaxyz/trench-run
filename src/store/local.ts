@@ -1,18 +1,19 @@
 /**
- * Save — localStorage progress: best score, deepest wave reached, High scores and the player's options.
+ * Local save — localStorage progress: best score, deepest wave reached, High scores and the player's options.
  *
  * Purpose
  *   Lets the main menu offer Continue (from the deepest wave reached, with fresh shields and
  *   score) and show the best score, and remembers the few options the pause / options screens set.
  *
  * Operations
- *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, name, scores }, merged
+ *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, name, scores, daily }, merged
  *     over defaults so new fields never break an old save.
  *   - record(score, n): raises best and reached; writes only when something changed.
  *   - markHelpSeen(): first-run How to play is shown once.
  *   - setOption(key, value): changes one option and writes.
+ *   - recordDaily(day, score): today's best daily-challenge score (a new day starts from zero).
  *   - localQualifies(score) / addLocalScore(name, score, level): this device's High scores table
- *     (the top LOCAL_MAX runs; the online Hall of Fame is db/scores.ts).
+ *     (the top LOCAL_MAX runs; the online Hall of Fame is store/remote.ts).
  *
  * Highlights
  *   - Every read and write is try / caught (private mode, quota): progress is nice to have,
@@ -20,7 +21,7 @@
  *
  * See also: main.ts (menu, game over); CONTRIBUTING.md "17. UI, menus and progress".
  */
-import type { ScoreRow } from "../db/scores";
+import type { ScoreRow } from "./remote";
 
 const KEY = "tr-save";
 
@@ -40,6 +41,8 @@ export interface Save {
     name: string;
     /** This device's high scores, best first: the same rows as the Hall of Fame's. */
     scores: ScoreRow[];
+    /** The daily challenge: its day (world/waves.ts dailySalt) and this device's best that day. */
+    daily: { day: number; best: number };
 }
 
 /** How many runs the local High scores table keeps. */
@@ -59,10 +62,12 @@ function load(): Save {
         assist: coarse,
         name: "",
         scores: [],
+        daily: { day: 0, best: 0 },
     };
     try {
         const s: Save = { ...base, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
         if (!Array.isArray(s.scores)) s.scores = [];
+        if (typeof s.daily?.day !== "number" || typeof s.daily.best !== "number") s.daily = base.daily;
         return s;
     } catch {
         return base;
@@ -82,6 +87,14 @@ export function record(score: number, n: number) {
     save.best = Math.max(save.best, score);
     save.reached = Math.max(save.reached, n);
     write();
+}
+
+/** Raises today's daily best; returns true when the score is a new best for that day. */
+export function recordDaily(day: number, score: number) {
+    if (score <= 0 || (save.daily.day === day && score <= save.daily.best)) return false;
+    save.daily = { day, best: save.daily.day === day ? Math.max(save.daily.best, score) : score };
+    write();
+    return true;
 }
 
 export function markHelpSeen() {

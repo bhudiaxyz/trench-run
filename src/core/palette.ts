@@ -22,7 +22,7 @@
  *
  * See also: render/backdrop.ts, render/terrain.ts, render/view.ts; CONTRIBUTING.md "11. Palette and sectors".
  */
-import { rng } from "./random";
+import { rng } from "./math";
 
 export interface Sector {
     /** The world this wave passes: shown on the intro card and on the map of the sector select. */

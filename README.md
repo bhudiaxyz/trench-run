@@ -36,13 +36,20 @@ take a hit, and scraping past a trench obstacle scores a **close call**. From wa
 a twist: an ion storm that shortens your sight, an ace squadron of tougher fighters, or a barrage.
 **Aim assist** (on by default on touch screens, in Options) bends your lasers toward nearby targets.
 
+Hold the trigger too long and your **guns overheat** for a moment (aim assist keeps them cooler).
+A **barrel roll** throws you sideways and lets fireballs pass through you. From wave 4 a **hunter**
+joins each dogfight: a fast TIE that dodges your sights and gets away if you don't chase it. Fly a
+trench without losing a shield for a **clean run** bonus. After each wave a card shows your kills,
+hit rate, close calls, best combo and shields lost. Red markers pick out fireballs about to hit you.
+The **Daily challenge** gives everyone the same new layouts each day, with a best score for the day.
+
 ## Controls
 
 | | Fly | Fire | Torpedo | Other |
 | --- | --- | --- | --- | --- |
-| Keyboard | Arrows / WASD | Space (hold) | X, B or Shift | Esc / P pause, C camera, M sound |
-| Gamepad | Left stick / d-pad | A, RT, RB | B, X, LT | Start pause |
-| Touch | Analog stick | ● | ◎ | ❚❚ pause |
+| Keyboard | Arrows / WASD | Space (hold) | X, B or Shift | Double-tap ← → roll, Esc / P pause, C camera, M sound |
+| Gamepad | Left stick / d-pad | A, RT, RB | B, X, LT | LB roll, Start pause |
+| Touch | Analog stick | ● | ◎ | Flick the stick twice to roll, ❚❚ pause |
 
 ## What is in it
 
@@ -57,7 +64,10 @@ a twist: an ion storm that shortens your sight, an ace squadron of tougher fight
   surfaces and trench walls; things in the distance that brighten as they close in; a banking chase
   camera (or cockpit view) that keeps the level centred; obstacles that glow red when you are on a
   collision course; a voxel shadow under your ship, glowing scorches where lasers hit the hull, trench
-  lights that strobe red as the port nears, and smoke from a ship low on shields.
+  lights that strobe red as the port nears, and smoke from a ship low on shields; short, punchy voxel
+explosions, laser sparks that fly back at you, damaged fighters that smoke and burn, a voxel shield
+shell when you're hit, engines that flare as you steer, trench lights that streak as you speed up,
+and a finale camera that drifts back to take in the explosion.
 - **Space-opera look.** Hollow gold title capitals, wide-tracked menus and a HUD like a targeting readout.
 - **Phone first.** A controls strip or gutters keep thumbs off the action; the field of view widens on
   tall screens; a quality governor keeps frame rates smooth.

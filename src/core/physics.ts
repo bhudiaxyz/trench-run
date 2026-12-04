@@ -9,11 +9,14 @@
  *
  * Operations
  *   - TICK: the fixed simulation step, 40 Hz, so play is identical on every refresh rate.
- *   - Input: the merged device state, { x, y, fire, torpedo }; x and y run -1..1 (y up).
+ *   - Input: the merged device state, { x, y, fire, torpedo, roll? }; x and y run -1..1 (y up); roll
+ *     (-1 left, 1 right) asks for an evasive barrel roll this tick.
  *   - stepShip(ship, input, boundX, touch?): one tick of acceleration-limited motion, clamped to the
  *     plane's bounds (BOUNDS.y0 .. y1 in height, ±boundX across). touch uses the snappier profile
  *     (ACCEL_TOUCH, TOUCH_SPEED).
  *   - BOUNDS: the flight box per stage; trench is narrow, space and surface are wide.
+ *   - Roll: ROLL_SECONDS of fast sideways flight (ROLL_SPEED x top speed), then ROLL_CD before the
+ *     next; core/game.ts lets fireballs pass through a rolling ship (obstacles still hit).
  *
  * Highlights
  *   - Pure: no DOM, no three.js, so it runs headless under Node.
@@ -31,6 +34,8 @@ export interface Input {
     y: number;
     fire: boolean;
     torpedo: boolean;
+    /** -1 or 1: start an evasive roll that way (ignored while one runs or cools down). */
+    roll?: number;
 }
 
 export interface Ship {
@@ -46,12 +51,19 @@ export interface Ship {
     torpCd: number;
     /** Which wing cannon fires next (0..3). */
     gun: number;
+    /** Seconds of evasive roll left, its direction (-1, 1), and the cooldown before the next. */
+    roll: number;
+    rollDir: number;
+    rollCd: number;
 }
 
 export const SHIP_R = 0.8;
 export const VMAX_X = 10;
 export const VMAX_Y = 8;
 const ACCEL = 9;
+export const ROLL_SECONDS = 0.42;
+export const ROLL_CD = 1.4;
+export const ROLL_SPEED = 1.7;
 
 /** Flight box: ±x across, y0..y1 in height. The trench is narrow; space and the surface are wide. */
 export const BOUNDS = {
@@ -61,7 +73,7 @@ export const BOUNDS = {
 export const HOME_Y = 4;
 
 export function newShip(): Ship {
-    return { x: 0, y: HOME_Y, px: 0, py: HOME_Y, vx: 0, vy: 0, invuln: 0, fireCd: 0, torpCd: 0, gun: 0 };
+    return { x: 0, y: HOME_Y, px: 0, py: HOME_Y, vx: 0, vy: 0, invuln: 0, fireCd: 0, torpCd: 0, gun: 0, roll: 0, rollDir: 0, rollCd: 0 };
 }
 
 /** Touch play: a thumb on a small stick can't feather like a key or a pad, so the ship answers
@@ -79,7 +91,9 @@ export function stepShip(s: Ship, input: Input, boundX: number, touch = false) {
         iy = clamp(input.y, -1, 1);
     const k = touch ? K_TOUCH : K,
         vm = touch ? TOUCH_SPEED : 1;
-    s.vx += (ix * VMAX_X * vm - s.vx) * k;
+    if (input.roll && s.roll <= 0 && s.rollCd <= 0) ((s.roll = ROLL_SECONDS), (s.rollDir = Math.sign(input.roll)), (s.rollCd = ROLL_CD));
+    if (s.roll > 0) ((s.vx = s.rollDir * VMAX_X * ROLL_SPEED * vm), (s.roll = Math.max(0, s.roll - TICK)));
+    else s.vx += (ix * VMAX_X * vm - s.vx) * k;
     s.vy += (iy * VMAX_Y * vm - s.vy) * k;
     s.x += s.vx * TICK;
     s.y += s.vy * TICK;
@@ -92,4 +106,5 @@ export function stepShip(s: Ship, input: Input, boundX: number, touch = false) {
     if (s.invuln > 0) s.invuln = Math.max(0, s.invuln - TICK);
     if (s.fireCd > 0) s.fireCd -= TICK;
     if (s.torpCd > 0) s.torpCd -= TICK;
+    if (s.rollCd > 0) s.rollCd -= TICK;
 }

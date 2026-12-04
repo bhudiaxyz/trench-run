@@ -1,5 +1,5 @@
 /**
- * Input — keyboard, touch stick and buttons, and gamepads merged into one Input { x, y, fire, torpedo }.
+ * Input — keyboard, touch stick and buttons, and gamepads merged into one Input { x, y, fire, torpedo, roll }.
  *
  * Purpose
  *   The game never sees devices. This module keeps the held state of every source and hands main.ts
@@ -10,7 +10,10 @@
  *     joystick (free 2D, analog: push farther to fly faster) and the #touch [data-k] fire and torpedo
  *     buttons, tracked per finger.
  *   - readInput(autofire): held keys and buttons OR'd with every connected gamepad (left stick or d-pad
- *     to fly; A, RT or RB to fire; B, X or LT for the torpedo). With autofire on, the guns never stop.
+ *     to fly; A, RT or RB to fire; B, X or LT for the torpedo; LB to roll). With autofire on, the guns
+ *     never stop.
+ *   - Evasive roll: a double-tap of left or right (within DOUBLE_TAP_MS), LB toward the stick, or two
+ *     quick flicks of the touch stick to one side. It is handed to the game once, in the next readInput().
  *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
  *   - clearInput(): releases everything (window blur).
  *   - HELP: [key, action] rows for this device type, rendered by main.ts.
@@ -46,6 +49,17 @@ let stickX = 0,
 /** Stick push (0..1 of its radius) where movement starts, and where it reaches full speed. */
 const DEAD = 0.07;
 const FULL = 0.45;
+/** Two presses of a direction (or two stick flicks past FLICK) this close together ask for a roll. */
+const DOUBLE_TAP_MS = 280;
+const FLICK = 0.8;
+/** A roll asked for since the last readInput(): -1, 1, or 0. */
+let pendingRoll = 0;
+let lastTap = { dir: 0, t: -1e9 };
+/** A press (keyboard) or flick (stick) toward dir: the second in quick succession asks for a roll. */
+function tap(dir: number, t: number) {
+    if (lastTap.dir === dir && t - lastTap.t < DOUBLE_TAP_MS) ((pendingRoll = dir), (lastTap = { dir: 0, t: -1e9 }));
+    else lastTap = { dir, t };
+}
 
 export const KEYS: Record<string, Dir | Btn> = {
     ArrowLeft: "left",
@@ -66,6 +80,7 @@ export const KEYS: Record<string, Dir | Btn> = {
 const KEY_HELP = [
     ["← → ↑ ↓ · WASD", "Fly"],
     ["Space", "Fire lasers (hold)"],
+    ["Double-tap ← → · A D", "Evasive roll"],
     ["X · B · Shift", "Proton torpedo (in the trench)"],
     ["Esc · P", "Pause"],
     ["C", "Chase / cockpit camera"],
@@ -74,6 +89,7 @@ const KEY_HELP = [
 const TOUCH_HELP = [
     ["Stick", "Fly (push farther to fly faster)"],
     ["●", "Fire lasers (hold)"],
+    ["Flick the stick twice", "Evasive roll"],
     ["◎", "Proton torpedo (in the trench)"],
     ["❚❚", "Pause"],
 ];
@@ -102,6 +118,7 @@ export function setupInput() {
             (e.target instanceof HTMLButtonElement && !document.body.classList.contains("playing"))
         )
             return;
+        if (!e.repeat && (k === "left" || k === "right")) tap(k === "left" ? -1 : 1, e.timeStamp);
         held[k] = true;
         e.preventDefault();
     });
@@ -147,6 +164,8 @@ function setupStick(zone: HTMLElement) {
             // of the rim: thumbs rarely hold a small stick at its edge.
             const m = Math.max(0, Math.min(1, (e.data.force - DEAD) / (FULL - DEAD)));
             const { x, y } = e.data.vector;
+            // A flick: the stick crossing FLICK to one side (twice quickly is a roll).
+            if (Math.abs(x * m) >= FLICK && Math.abs(stickX) < FLICK) tap(Math.sign(x), performance.now());
             stickX = x * m;
             stickY = y * m;
         });
@@ -159,6 +178,7 @@ export function clearInput() {
     touches.fire.clear();
     touches.torpedo.clear();
     stickX = stickY = 0;
+    pendingRoll = 0;
     syncTouch();
 }
 
@@ -192,6 +212,7 @@ export function pollPads(out?: Input) {
         out.y += ay + (b[12] ? 1 : 0) - (b[13] ? 1 : 0);
         out.fire ||= !!b[0] || !!b[7] || !!b[5];
         out.torpedo ||= !!b[1] || !!b[2] || !!b[6];
+        if (edge(4)) pendingRoll = Math.sign(ax + (b[15] ? 1 : 0) - (b[14] ? 1 : 0)) || 1;
     }
 }
 
@@ -203,6 +224,7 @@ export function readInput(autofire = false): Input {
         torpedo: held.torpedo || touches.torpedo.size > 0,
     };
     pollPads(out);
+    if (pendingRoll) ((out.roll = pendingRoll), (pendingRoll = 0));
     out.x = Math.max(-1, Math.min(1, out.x));
     out.y = Math.max(-1, Math.min(1, out.y));
     return out;

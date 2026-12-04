@@ -7,9 +7,9 @@
  * Operations
  *   - drawHud(game, best): writes each field only when its text or style actually changed, since
  *     identical DOM writes still cost a style recalculation every frame on phones. Top bar: the wave
- *     and its sector, the stage name and a stage progress bar. Bottom bar: six shield pips, score,
- *     best, the torpedo prompt ("align with the port", then "lock: fire!"), and the combo multiplier
- *     while a chain of kills is running.
+ *     and its sector, the stage name and a stage progress bar. Bottom bar: six shield pips, the guns'
+ *     heat (red and blinking while overheated), score, best, the torpedo prompt ("align with the port",
+ *     then "lock: fire!"), and the combo multiplier while a chain of kills is running.
  *   - message(text, ms, visible): a fading status line ("The Death Star is destroyed", "Use the
  *     Force"); visible = false only announces it to screen readers (the approach's voxel text).
  *   - cheer(text, ms): the large victory line when the Death Star goes ("Great shot, kid").
@@ -98,6 +98,14 @@ export function drawHud(g: Game, best: number) {
     }
     cls("hud", "low-shield", g.shields <= 1 && g.phase === "play");
     cls("hud", "no-shield", g.shields === 0 && g.phase === "play");
+
+    // Laser heat (core/game.ts HEAT_*): a bar, red and blinking while the guns are locked.
+    const heat = `${Math.round(g.heat * 50) * 2}%`;
+    if (last.get("heat") !== heat) {
+        last.set("heat", heat);
+        $("h-heat").style.width = heat;
+    }
+    cls("hud", "overheated", g.overheated && g.phase === "play");
 
     // The torpedo prompt.
     let torp = "";

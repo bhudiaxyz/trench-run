@@ -14,10 +14,11 @@
  *     tenth of a second, flak streaks, the cube blast, pixel sparks, wing panels tumbling off as flat
  *     slabs, a wider white shockwave and two smaller secondary pops a beat later.
  *   - burst(x, y, z, n, speed): additive pixel sparks (square points) that cool white -> amber -> red.
- *   - sparks(x, y, z, colour, n): a small spray (laser hits, spent fireballs, hull sparks).
+ *   - sparks(x, y, z, colour, n): a small spray (spent fireballs, hull sparks).
+ *   - hitSparks(x, y, z, colour, n): a laser strike, streaks thrown back toward the shooter.
  *   - trail(x, y, z, colour): one engine-trail cube; call it every frame or two.
  *   - scorch(x, y, z, colour, speed): a glowing mark where a bolt lands, riding the world past.
- *   - smoke(x, y, z): a dark puff trailing a damaged ship.
+ *   - smoke(x, y, z, grey): a puff trailing a damaged ship (lighter in space, where dark smoke vanishes).
  *   - ring(x, y, z, colour, size): an expanding ring of cubes facing the camera.
  *   - update(dt): moves and shrinks everything; clear() removes it all (a new wave, a restart).
  *
@@ -274,6 +275,27 @@ export class Effects {
             });
     }
 
+    /** A laser strike: hot streaks thrown back the way the bolt came (toward the camera, +z) in a cone. */
+    hitSparks(x: number, y: number, z: number, colour: number, n = 7) {
+        const hot = hdr(0xfff0c0, 3),
+            c = hdr(colour, 2.8);
+        for (let i = 0; i < n; i++) {
+            const a = rnd(0, Math.PI * 2),
+                spread = rnd(0.2, 0.8),
+                sp = rnd(9, 18);
+            this.emit(x, y, z + 0.3, i % 2 ? hot : c, {
+                vx: Math.cos(a) * spread * sp,
+                vy: Math.sin(a) * spread * sp,
+                vz: sp,
+                max: rnd(0.14, 0.3),
+                size: rnd(0.08, 0.15),
+                drag: 5,
+                grav: 2,
+                stretch: 0.035,
+            });
+        }
+    }
+
     trail(x: number, y: number, z: number, colour: number) {
         this.emit(x, y, z, hdr(colour, 1.75), {
             vx: rnd(-0.3, 0.3),
@@ -299,9 +321,9 @@ export class Effects {
         });
     }
 
-    /** One puff of dark smoke from a damaged ship, drifting back and up. */
-    smoke(x: number, y: number, z: number) {
-        const c = this.tmp.setRGB(0.18, 0.19, 0.22);
+    /** One puff of smoke from a damaged ship, drifting back and up; grey sets its tone. */
+    smoke(x: number, y: number, z: number, grey = 0.18) {
+        const c = this.tmp.setRGB(grey, grey * 1.05, grey * 1.2);
         this.emit(x, y, z, c, {
             vx: rnd(-0.6, 0.6),
             vy: rnd(0.3, 1),

@@ -22,10 +22,9 @@
  *   Used by render/backdrop.ts for planet bands and Death Star hull variation:
  *     const noise = new Noise3(seed);  noise.fbm(wx * f, wy * f, wz * f, octaves, 2.0, 0.5);
  *
- * See also: core/random.ts (its seeded rng shuffles the table), render/backdrop.ts; copied from the sibling voxel-planet project.
+ * See also: core/math.ts (its seeded rng shuffles the table), render/backdrop.ts; copied from the sibling voxel-planet project.
  */
-import { lerp } from "./math";
-import { rng } from "./random";
+import { lerp, rng } from "./math";
 
 const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 

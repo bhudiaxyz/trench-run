@@ -14,7 +14,7 @@
  *
  * See also: core/game.ts, render/backdrop.ts (voxel text); CONTRIBUTING.md "7. Procedural waves".
  */
-import { rng } from "./random";
+import { rng } from "./math";
 
 const ADJ = [
     "Cinder",

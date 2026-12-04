@@ -36,10 +36,9 @@
  * See also: core/palette.ts, render/view.ts; CONTRIBUTING.md "13. Backdrop".
  */
 import * as THREE from "three";
-import { smooth } from "../core/math";
+import { rng, smooth } from "../core/math";
 import { Noise3 } from "../core/noise3";
 import { COLORS, type Sector } from "../core/palette";
-import { rng } from "../core/random";
 import { cubesMesh, dotTexture, hash, hdr, instanced, type Cube } from "./voxel";
 
 /** Nebula and Milky Way brightness, in linear light (stars are not dimmed). ACES's toe darkens low

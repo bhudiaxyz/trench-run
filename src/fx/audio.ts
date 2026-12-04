@@ -54,6 +54,11 @@ export const sfx = {
     near: () => (noise(0.25, 0.08, 2600), tone(700, 0.2, "sine", 0.04, 1400)),
     // Bolts landing on the hull arrive many times a second: a faint, low tick.
     impact: () => noise(0.03, 0.012, 900),
+    hurt: () => (noise(0.06, 0.06, 4200), tone(420, 0.06, "square", 0.03, 260)),
+    overheat: () => (noise(0.5, 0.08, 1200), tone(500, 0.45, "sawtooth", 0.05, 120)),
+    roll: () => noise(0.32, 0.07, 3000),
+    clean: () => [659, 880, 1175, 1760].forEach((f, i) => tone(f, 0.16, "triangle", 0.08, f, now() + 0.5 + i * 0.08)),
+    hunter: () => [880, 660, 880].forEach((f, i) => tone(f, 0.09, "square", 0.04, f, now() + i * 0.11)),
     warn: () => tone(2000, 0.03, "square", 0.025),
     uiMove: () => tone(1320, 0.035, "sine", 0.035, 1500),
     uiSelect: () => tone(660, 0.09, "triangle", 0.07, 1320),

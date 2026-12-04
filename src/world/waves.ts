@@ -4,13 +4,16 @@
  * Purpose
  *   waveFor(n) returns everything the game needs for wave n: the dogfight's spawn schedule, the
  *   surface run's turrets and power node, the trench's obstacles and exhaust port, and the wave's
- *   modifier (from FIRST_MODIFIERS, seeded: ion storm, ace squadron or barrage, or none), and on
- *   some waves (from FIRST_PICKUPS, PICKUP_CHANCE) a shield cell in the dogfight.
+ *   modifier (from FIRST_MODIFIERS, seeded: ion storm, ace squadron or barrage, or none), on
+ *   some waves (from FIRST_PICKUPS, PICKUP_CHANCE) a shield cell in the dogfight, and from
+ *   FIRST_HUNTERS a hunter (a lone fast TIE) that joins the dogfight.
  *   Generation is seeded, so a wave is the same on every visit and machine (the technique of Mayhem Miner's cavern generator).
  *
  * Operations
- *   - waveFor(n): memoised. Seeded generate-and-test: build a trench, run validateTrench(), retry
+ *   - waveFor(n, salt): memoised. Seeded generate-and-test: build a trench, run validateTrench(), retry
  *     with a new seed until it passes (falling back to an obstacle-free trench, always valid).
+ *     salt 0 is the standard campaign; the daily challenge uses dailySalt() (UTC yyyymmdd), so
+ *     everyone flies the same new layouts that day at the usual difficulty.
  *   - validateTrench(items, port, speed, length): the solver's counterpart. It walks the blockers
  *     in order, keeping the set of places the ship could be as rectangles, expanding them by how far
  *     the ship can fly before the next blocker and intersecting with that blocker's free space.
@@ -29,6 +32,7 @@
 import {
     difficulty,
     FIRST_BOMBERS,
+    FIRST_HUNTERS,
     FIRST_GATES,
     FIRST_INTERCEPTORS,
     FIRST_MODIFIERS,
@@ -41,7 +45,7 @@ import {
 } from "../core/difficulty";
 import { approachMessage, waveName } from "../core/names";
 import { BOUNDS, SHIP_R } from "../core/physics";
-import { rng } from "../core/random";
+import { rng } from "../core/math";
 
 export type EnemyKind = "tie" | "interceptor" | "bomber" | "vader";
 export type Pattern = "line" | "vee" | "swarm" | "stack";
@@ -97,6 +101,8 @@ export interface Wave {
     /** A shield cell in the dogfight (some waves, from FIRST_PICKUPS): when it appears (seconds into
      *  the fight) and where it crosses the ship's plane. */
     pickup: { t: number; x: number; y: number } | null;
+    /** The dogfight's hunter (from FIRST_HUNTERS): when it arrives and its anchor. */
+    hunter: { t: number; x: number; y: number } | null;
 }
 
 /** Trench inner wall: the walls sit at ±TRENCH_HALF, the ship is held inside ±BOUNDS.trench.x. */
@@ -296,12 +302,20 @@ function buildTrench(n: number, d: Difficulty, seed: number): Wave["trench"] {
     return { items: [], port: { x: between(r, -2, 2), y: between(r, 1.4, 3.4) }, length: L };
 }
 
-const memo = new Map<number, Wave>();
+const memo = new Map<string, Wave>();
 
-export function waveFor(n: number): Wave {
-    let w = memo.get(n);
+/** A large prime: each salt (a day) moves every wave's seed far from the campaign's and the other days'. */
+const SALT_STEP = 15485863;
+
+/** Today's daily-challenge salt: the UTC date as yyyymmdd. */
+export const dailySalt = (d = new Date()) => d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+
+export function waveFor(n: number, salt = 0): Wave {
+    const key = `${salt}:${n}`;
+    let w = memo.get(key);
     if (w) return w;
-    const seed = n * 7919 + 1337;
+    // salt 0 keeps the campaign's seeds exactly as they were.
+    const seed = n * 7919 + 1337 + salt * SALT_STEP;
     const mr = rng(seed + 53);
     const mod = n + 1 >= FIRST_MODIFIERS && mr() < 0.6 ? MODIFIERS[Math.floor(mr() * MODIFIERS.length)] : null;
     const base = difficulty(n);
@@ -311,6 +325,11 @@ export function waveFor(n: number): Wave {
     const pickup =
         n + 1 >= FIRST_PICKUPS && pr() < PICKUP_CHANCE
             ? { t: d.spaceSeconds * between(pr, 0.35, 0.7), x: between(pr, -6, 6), y: between(pr, 2, 6) }
+            : null;
+    const hr = rng(seed + 113);
+    const hunter =
+        n + 1 >= FIRST_HUNTERS
+            ? { t: d.spaceSeconds * between(hr, 0.25, 0.6), x: between(hr, -5, 5), y: between(hr, 2.5, 5.5) }
             : null;
     w = {
         n,
@@ -322,7 +341,8 @@ export function waveFor(n: number): Wave {
         message: approachMessage(n),
         mod,
         pickup,
+        hunter,
     };
-    memo.set(n, w);
+    memo.set(key, w);
     return w;
 }

@@ -11,6 +11,9 @@
  *   5. The "Force" bonus: no lasers fired in the trench; a missed torpedo restarts the trench.
  *   6..10. Aim assist, the combo multiplier, near misses, the power node, wave modifiers.
  *   11..12. Touch flight, shield cells.
+ *   13. The local High scores table.
+ *   14..20. Laser heat, the evasive roll, the clean-trench bonus, the hunter, per-wave stats, the
+ *      daily challenge's seeds and best, and the threat test for fireballs on course.
  */
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, progress } from "../src/core/difficulty.ts";
@@ -18,15 +21,19 @@ import {
     COMBO_STEP,
     COMBO_WINDOW,
     Game,
+    HEAT_RESUME,
+    HUNTER_DWELL,
     MAX_SHIELDS,
     NODE_SLOW,
     POINTS,
     type GameEvent,
     type Stage,
+    type WaveStats,
 } from "../src/core/game.ts";
-import { SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
-import { addLocalScore, LOCAL_MAX, localQualifies, save } from "../src/core/save.ts";
-import { freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
+import { FIRST_HUNTERS } from "../src/core/difficulty.ts";
+import { ROLL_CD, ROLL_SECONDS, SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
+import { addLocalScore, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local.ts";
+import { dailySalt, freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
 
 let failed = 0;
 const ok = (cond: boolean, msg: string) => {
@@ -158,7 +165,7 @@ section("5. A missed torpedo costs a shield and the trench is flown again");
 }
 
 // Reach into the Game's private helpers for set-piece tests.
-type Inner = { mk: Function; damage: Function; setStage: Function };
+type Inner = { mk: Function; damage: Function; setStage: Function; portHit: Function };
 const inner = (g: Game) => g as unknown as Inner;
 const idle = { x: 0, y: 0, fire: false, torpedo: false };
 
@@ -316,6 +323,136 @@ section("13. The local High scores table: best first, ties to the earlier run, t
     ok(addLocalScore("x", 50, "Wave 1") === undefined, "too low a score isn't added");
     ok(addLocalScore("top", 9999, "Wave 9")?.username === "top" && save.scores[0].username === "top", "a new best goes to the top");
     ok(save.scores.length === LOCAL_MAX, "still ten after a new best");
+}
+
+section("14. Laser heat: held fire overheats, the guns lock, then come back once cooled");
+{
+    const held = (assist: number) => {
+        const g = new Game(0, { assist });
+        g.ents = [];
+        let t = 0;
+        while (!g.overheated && t < 20) (g.update(TICK, { ...idle, fire: true }), (t += TICK));
+        return { g, t };
+    };
+    const { g, t } = held(0);
+    ok(g.overheated && t > 2 && t < 4.5, `held fire overheats in about three seconds (${t.toFixed(2)} s)`);
+    const shots = g.stats.shots;
+    g.update(TICK * 4, { ...idle, fire: true });
+    ok(g.stats.shots === shots, "overheated guns don't fire");
+    let c = 0;
+    while (g.overheated && c < 10) (g.update(TICK, idle), (c += TICK));
+    ok(!g.overheated && g.heat <= HEAT_RESUME + 1e-9 && c > 0.5 && c < 2, `they come back once cooled (${c.toFixed(2)} s)`);
+    ok(held(1).t >= 20, "with aim assist, held fire never overheats");
+}
+
+section("15. Evasive roll: fireballs pass through a rolling ship; then a cooldown");
+{
+    const g = new Game(0);
+    g.ents = [];
+    const x0 = g.ship.x;
+    g.update(TICK, { ...idle, roll: 1 });
+    ok(g.ship.roll > 0 && g.ship.x > x0 + 0.3, `the roll throws the ship sideways (${(g.ship.x - x0).toFixed(2)})`);
+    const f = inner(g).mk("fireball", g.ship.x, g.ship.y, -0.4, { r: 0.55, vz: 30 });
+    f.pz = -2;
+    g.update(TICK, idle);
+    ok(g.shields === 6, "a fireball passes through a rolling ship");
+    for (let i = 0; i < 40 * ROLL_SECONDS; i++) g.update(TICK, idle);
+    const x1 = g.ship.x;
+    g.update(TICK, { ...idle, roll: -1 });
+    ok(g.ship.roll === 0 && g.ship.x > x1 - 0.3, "no second roll during the cooldown");
+    for (let i = 0; i < 40 * ROLL_CD; i++) g.update(TICK, idle);
+    g.update(TICK, { ...idle, roll: -1 });
+    ok(g.ship.roll > 0, "the roll is back after ROLL_CD");
+}
+
+section("16. Clean trench: a port hit without losing a shield in the run scores POINTS.clean");
+{
+    const run = (hurt: boolean) => {
+        const g = new Game(0, { stage: "trench" });
+        const ev: string[] = [];
+        g.onEvent = (e) => ev.push(e);
+        if (hurt) {
+            const f = inner(g).mk("fireball", g.ship.x, g.ship.y, -0.4, { r: 0.55, vz: 30 });
+            f.pz = -2;
+            g.update(TICK, idle);
+        }
+        inner(g).portHit(g.ents.find((e) => e.kind === "port"));
+        return ev;
+    };
+    ok(run(false).includes("clean"), "an untouched run is clean");
+    ok(!run(true).includes("clean"), "a shield lost in the run spoils it");
+}
+
+section("17. The hunter: from wave FIRST_HUNTERS, worth POINTS.hunter, and it leaves if ignored");
+{
+    ok(waveFor(FIRST_HUNTERS - 2).hunter === null && !!waveFor(FIRST_HUNTERS - 1).hunter, `hunters from wave ${FIRST_HUNTERS}`);
+    const g = new Game(FIRST_HUNTERS - 1);
+    let spawned = false;
+    g.onEvent = (e) => void (e === "hunter" && (spawned = true));
+    for (let i = 0; i < 40 * 60 && !spawned; i++) g.update(TICK, idle);
+    const h = g.ents.find((e) => e.hunter)!;
+    ok(spawned && !!h && h.hp === 2, "the hunter joins the dogfight with two hit points");
+    for (let i = 0; i < 40 * 10 && h.mode === 0; i++) g.update(TICK, idle); // flying in
+    let left = 0;
+    for (let i = 0; i < 40 * HUNTER_DWELL && h.mode !== 3; i++) {
+        g.ship.y = 0.8; // far from its line: ignored
+        g.update(TICK, idle);
+        left += TICK;
+    }
+    ok(h.mode === 3 && left < HUNTER_DWELL * 0.75, `ignored, it leaves early (${left.toFixed(1)} s)`);
+    const g2 = new Game(0);
+    g2.ents = [];
+    const pts: number[] = [];
+    g2.onEvent = (e, d) => void (e === "kill" && pts.push(d.value ?? 0));
+    const k = inner(g2).mk("tie", 0, 4, -40, { hp: 1, hunter: true });
+    inner(g2).damage(k, 1);
+    ok(pts[0] === POINTS.hunter, `a hunter kill is worth ${POINTS.hunter} (${pts[0]})`);
+}
+
+section("18. Per-wave stats for the wave-complete card");
+{
+    const g = new Game(1, { god: true });
+    let atClear: WaveStats | undefined;
+    let kills = 0;
+    g.onEvent = (e) => {
+        if (e === "kill") kills++;
+        if (e === "clear") atClear = { ...g.stats };
+    };
+    for (let i = 0; i < 40 * 60 * 3 && !atClear; i++) g.update(TICK, autopilot(g));
+    const st = atClear!;
+    ok(!!st && st.shots > 0 && st.hits > 0 && st.hits <= st.shots, `shots and hits counted (${st?.hits}/${st?.shots})`);
+    ok(!!st && st.kills > 0 && st.kills <= kills && st.start === 0, `kills counted (${st?.kills} of ${kills} kill events)`);
+    for (let i = 0; i < 40 * 4 && g.n === 1; i++) g.update(TICK, autopilot(g));
+    ok(g.n === 2 && g.stats.shots === 0 && g.stats.start === g.score, "the next wave starts fresh stats");
+}
+
+section("19. Daily challenge: new layouts every day, every trench flyable, a best per day");
+{
+    const day = dailySalt(new Date(Date.UTC(2026, 11, 4)));
+    ok(day === 20261204, `the salt is the UTC date (${day})`);
+    for (let d = 0; d < 5; d++)
+        for (let n = 0; n < 12; n++) {
+            const w = waveFor(n, day + d);
+            ok(validateTrench(w.trench.items, w.trench.port, w.d.trenchSpeed, w.trench.length), `day ${d} wave ${n + 1} validates`);
+        }
+    ok(JSON.stringify(waveFor(3, day).trench) !== JSON.stringify(waveFor(3).trench), "a daily wave differs from the campaign's");
+    ok(waveFor(3, day).d.trenchSpeed === waveFor(3).d.trenchSpeed, "at the same difficulty");
+    save.daily = { day: 0, best: 0 };
+    ok(recordDaily(day, 500) && !recordDaily(day, 400) && save.daily.best === 500, "the day's best only rises");
+    ok(recordDaily(day + 1, 100) && save.daily.best === 100, "a new day starts again");
+    const g = new Game(0, { god: true, salt: day });
+    for (let i = 0; i < 40 * 60 * 6 && g.n < 1; i++) g.update(TICK, autopilot(g));
+    ok(g.n === 1 && g.wave === waveFor(1, day), "a daily run flies its own waves");
+}
+
+section("20. Threats: a fireball aimed at the ship is on course; one wide of it isn't");
+{
+    const g = new Game(0);
+    g.ents = [];
+    const aimed = inner(g).mk("fireball", g.ship.x, g.ship.y, -30, { r: 0.55, vz: 30 });
+    const wide = inner(g).mk("fireball", g.ship.x + 6, g.ship.y, -30, { r: 0.55, vz: 30 });
+    const far = inner(g).mk("fireball", g.ship.x, g.ship.y, -120, { r: 0.55, vz: 30 });
+    ok(g.onCourse(aimed) && !g.onCourse(wide) && !g.onCourse(far), "only the close, aimed fireball is a threat");
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

@@ -1099,6 +1099,122 @@ dl.bindings dd {
     font-size: 14px;
 }
 
+/* ---- Threat markers, laser heat, wave results ------------------------------------------------- */
+/* ui/threats.ts moves each marker with an inline transform: its centre at the point, rotated toward
+ * an off-screen target. A red diamond on a fireball on course, red brackets on the hunter, chevrons on
+ * the edge for what is off screen. */
+#h-threats {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+}
+.threat {
+    position: absolute;
+    left: -12px;
+    top: -12px;
+    width: 24px;
+    height: 24px;
+}
+.threat::before {
+    content: "";
+    position: absolute;
+    inset: 5px;
+    border: 2px solid var(--danger);
+    transform: rotate(45deg);
+}
+.threat.hunter {
+    left: -20px;
+    top: -20px;
+    width: 40px;
+    height: 40px;
+}
+.threat.hunter::before {
+    inset: 0;
+    border-width: 2px 0;
+    transform: none;
+    background:
+        linear-gradient(var(--danger), var(--danger)) left / 2px 30% no-repeat,
+        linear-gradient(var(--danger), var(--danger)) right / 2px 30% no-repeat;
+}
+.threat.hunter::after {
+    content: "Hunter";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translate(-50%, 4px);
+    font-size: 0.75em;
+    letter-spacing: 0.2em;
+    color: var(--danger);
+}
+.threat.edge::before,
+.threat.edge-fire::before {
+    inset: 6px 9px 6px 3px;
+    border-width: 3px 3px 0 0;
+    border-color: var(--accent);
+}
+.threat.edge-fire::before {
+    border-color: var(--danger);
+}
+.h-heat {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+}
+.h-heat .bar {
+    width: clamp(44px, 8vw, 90px);
+}
+#h-heat {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: linear-gradient(90deg, var(--air), var(--accent) 70%, var(--danger));
+}
+#hud.overheated #h-heat {
+    background: var(--danger);
+    animation: blink 0.4s steps(2) infinite;
+}
+#hud.overheated .h-heat .h-label {
+    color: var(--danger);
+}
+.results {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(380px, 90vw);
+    padding: 16px 22px 14px;
+    background: color-mix(in srgb, #000 88%, transparent);
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+    border-width: 1px 0;
+    text-align: center;
+}
+.results h2 {
+    margin: 0;
+    font: clamp(14px, 3vmin, 22px) / 1.25 var(--display);
+    letter-spacing: 0.12em;
+    color: transparent;
+    -webkit-text-stroke: 1px var(--gold);
+}
+.results p {
+    margin: 6px 0 12px;
+    color: var(--accent);
+}
+.results dl {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 18px;
+    margin: 0;
+    text-align: left;
+}
+.results dt {
+    color: var(--dim);
+}
+.results dd {
+    margin: 0;
+    color: var(--ink);
+    text-align: right;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .ls-glints,
     .ls-stars,
@@ -1108,6 +1224,7 @@ dl.bindings dd {
     .ls-tip,
     .ls-dish-core,
     #hud.low-shield .pip.on,
+    #hud.overheated #h-heat,
     #h-torp[data-state="lock"] {
         animation: none;
     }

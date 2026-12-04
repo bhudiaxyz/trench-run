@@ -15,24 +15,27 @@
  * See also: core/game.ts, main.ts (attract), scripts/check.ts.
  */
 import { BAR_H } from "../world/waves";
-import { blocks, NODE_H, TOWER_H, type Ent, type Game } from "./game";
+import { blocks, isEnemy, NODE_H, TOWER_H, type Ent, type Game } from "./game";
 import type { Input } from "./physics";
 import { clamp } from "./math";
 
+
+/** The autopilot lets go of the trigger at this much laser heat. */
+const BOT_HEAT = 0.85;
 
 export function autopilot(g: Game): Input {
     const s = g.ship;
     let tx = 0,
         ty = 4;
-    let fire = true;
+    // Ease off the trigger before the guns overheat (core/game.ts HEAT_*), as a player would.
+    let fire = g.heat < BOT_HEAT;
     let torpedo = false;
     const ahead = (lo: number, hi: number) => g.ents.filter((e) => !e.dead && e.z > lo && e.z < hi);
 
     if (g.stage === "space") {
         let best: Ent | undefined;
         for (const e of ahead(-120, -6))
-            if (e.kind === "tie" || e.kind === "interceptor" || e.kind === "bomber" || e.kind === "vader")
-                if (!best || e.z > best.z) best = e;
+            if (isEnemy(e.kind) && (!best || e.z > best.z)) best = e;
         if (best) ((tx = best.x), (ty = best.y));
         // A shield cell close ahead beats chasing a fighter.
         const cell = ahead(-45, -2).find((e) => e.kind === "pickup");
