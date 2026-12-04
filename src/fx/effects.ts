@@ -35,6 +35,8 @@ const RINGS = 10;
 const RING_CUBES = 26;
 /** Additive pixel sparks (square points, so they keep the pixel look) for fighter explosions. */
 const POINTS_N = 900;
+/** Where retired sparks wait: far behind the camera (it looks down -z), so they're clipped. */
+const PARKED = [0, 0, 1e5];
 /** Spark colour over a spark's life, 1 (new) .. 0: white-hot, amber, red, out. HDR. */
 const SPARK_RAMP: [number, THREE.Color][] = [
     [1.0, new THREE.Color(3.2, 3.0, 2.2)],
@@ -98,6 +100,7 @@ export class Effects {
     private later: { t: number; f: () => void }[] = [];
 
     constructor(scene: THREE.Scene) {
+        for (let j = 0; j < POINTS_N * 3; j += 3) this.park(j);
         const pg = new THREE.BufferGeometry();
         pg.setAttribute("position", new THREE.BufferAttribute(this.pPos, 3));
         pg.setAttribute("color", new THREE.BufferAttribute(this.pCol, 3));
@@ -365,7 +368,11 @@ export class Effects {
             for (let i = 0; i < POINTS_N; i++) {
                 if (this.pLife[i] <= 0) continue;
                 const j = i * 3;
-                this.pLife[i] -= dt;
+                if ((this.pLife[i] -= dt) <= 0) {
+                    this.park(j);
+                    any = true;
+                    continue;
+                }
                 const t = Math.max(0, this.pLife[i] / this.pMax[i]);
                 this.pVel[j] *= k;
                 this.pVel[j + 1] = this.pVel[j + 1] * k - 2.5 * dt;
@@ -400,9 +407,21 @@ export class Effects {
         return this.tmp.setRGB(0, 0, 0);
     }
 
+    /**
+     * Retire spark j (its index * 3): black, and moved behind the camera. Black alone isn't enough:
+     * the scene fog mixes every spark toward the fog colour, and additive blending then draws even
+     * a black one as a faint dot, so a dead burst would hang in the air for the rest of the wave.
+     */
+    private park(j: number) {
+        this.pCol.fill(0, j, j + 3);
+        this.pPos.set(PARKED, j);
+        this.pVel.fill(0, j, j + 3);
+    }
+
     clear() {
         this.pLife.fill(0);
-        this.pCol.fill(0);
+        for (let j = 0; j < POINTS_N * 3; j += 3) this.park(j);
+        this.points.geometry.attributes.position.needsUpdate = true;
         this.points.geometry.attributes.color.needsUpdate = true;
         this.pLive = false;
         this.later = [];
