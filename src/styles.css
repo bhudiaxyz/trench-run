@@ -183,6 +183,7 @@ kbd {
     align-items: center;
 }
 #h-torp {
+    white-space: nowrap;
     padding: 6px 12px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--bg) 70%, transparent);
@@ -210,6 +211,18 @@ kbd {
     color: var(--dim);
     font-size: 0.85em;
     opacity: 0.55;
+}
+#h-boost {
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+    color: var(--dim);
+    font-size: 0.85em;
+    opacity: 0.55;
+}
+#h-boost.on {
+    color: var(--accent);
+    opacity: 1;
 }
 #h-force.on {
     color: var(--accent);
@@ -378,6 +391,16 @@ kbd {
         background: color-mix(in srgb, var(--go) 35%, transparent);
         animation: blink 0.4s steps(2) infinite;
     }
+    /* Boost (held, trench only): a small button stacked above the torpedo, dim outside the trench. */
+    #touch [data-k="boost"] {
+        width: calc(var(--btn) * 0.62);
+        bottom: calc(14px + var(--btn) * 0.85 + 12px + var(--safe-b));
+        font-size: calc(var(--btn) * 0.3);
+        opacity: 0.4;
+    }
+    body.trench #touch [data-k="boost"] {
+        opacity: 1;
+    }
     /* nipplejs draws the analog stick inside this square zone. */
     #t-stick {
         position: fixed;
@@ -411,6 +434,9 @@ kbd {
     #touch [data-k="torpedo"] {
         right: calc(14px + var(--btn) * 1.2 + 16px + env(safe-area-inset-right));
     }
+    #touch [data-k="boost"] {
+        right: calc(14px + var(--btn) * 1.2 + 16px + var(--btn) * 0.115 + env(safe-area-inset-right));
+    }
     .h-bottom {
         flex-wrap: wrap;
         justify-content: center;
@@ -434,6 +460,10 @@ kbd {
     #touch [data-k="torpedo"] {
         right: calc(14px + var(--btn) * 0.175 + env(safe-area-inset-right));
         bottom: calc(14px + var(--btn) * 1.2 + 14px + var(--safe-b));
+    }
+    #touch [data-k="boost"] {
+        right: calc(14px + var(--btn) * 0.29 + env(safe-area-inset-right));
+        bottom: calc(14px + var(--btn) * 2.05 + 26px + var(--safe-b));
     }
     .h-bottom {
         gap: 10px;
@@ -1155,6 +1185,91 @@ dl.bindings dd {
 .threat.edge-fire::before {
     border-color: var(--danger);
 }
+/* A trench chaser behind the ship: a red chevron on the bottom edge, blinking as it is about to fire. */
+.threat.rear::before,
+.threat.rear-hot::before {
+    inset: 6px 9px 6px 3px;
+    border-width: 3px 3px 0 0;
+    border-color: var(--danger);
+}
+.threat.rear-hot {
+    animation: blink 0.25s steps(2) infinite;
+}
+/* The targeting computer (ui/targeting.ts): range to the port, rails that close in, and the port's
+ * offset from your line in a small scope. Square black glass with thin gold rules. */
+#targeting {
+    position: absolute;
+    top: calc(max(8px, env(safe-area-inset-top)) + 5.6em);
+    left: 50%;
+    transform: translateX(-50%);
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 6px 12px;
+    background: color-mix(in srgb, #000 70%, transparent);
+    border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+    border-width: 1px 0;
+    color: var(--accent);
+}
+#targeting[hidden] {
+    display: none;
+}
+.tg-label {
+    grid-column: 1;
+    font-size: 0.75em;
+    letter-spacing: 0.3em;
+    color: var(--dim);
+}
+.tg-range {
+    grid-column: 1;
+    font-size: 1.6em;
+    letter-spacing: 0.12em;
+    font-variant-numeric: tabular-nums;
+}
+.tg-scope {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    position: relative;
+    width: 76px;
+    height: 44px;
+    border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+    background:
+        linear-gradient(color-mix(in srgb, var(--gold) 30%, transparent), color-mix(in srgb, var(--gold) 30%, transparent)) center / 1px 100% no-repeat,
+        linear-gradient(color-mix(in srgb, var(--gold) 30%, transparent), color-mix(in srgb, var(--gold) 30%, transparent)) center / 100% 1px no-repeat;
+}
+.tg-scope i {
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    background: var(--accent);
+}
+.tg-l {
+    left: calc(50% - 10px);
+}
+.tg-r {
+    right: calc(50% - 10px);
+}
+.tg-port {
+    position: absolute;
+    left: calc(50% - 5px);
+    top: calc(50% - 5px);
+    width: 10px;
+    height: 10px;
+    box-sizing: border-box;
+    border: 2px solid var(--danger);
+}
+#targeting.lock {
+    color: var(--go);
+    border-color: var(--go);
+}
+#targeting.lock .tg-scope i {
+    background: var(--go);
+}
+#targeting.lock .tg-port {
+    border-color: var(--go);
+}
 .h-heat {
     display: flex;
     align-items: center;
@@ -1214,6 +1329,44 @@ dl.bindings dd {
     color: var(--ink);
     text-align: right;
 }
+.results .medals {
+    margin: 12px 0 0;
+    color: var(--gold);
+}
+.medal-list {
+    margin: 0 0 16px;
+    padding: 0;
+    list-style: none;
+    text-align: left;
+}
+.medal-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 7px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--gold) 14%, transparent);
+    color: var(--dim);
+}
+.medal-list b {
+    font: 11px var(--display);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+.medal-list span {
+    grid-column: 1;
+    font-size: 13px;
+}
+.medal-list em {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+    font: 11px var(--display);
+    font-style: normal;
+}
+.medal-list li.won b,
+.medal-list li.won em {
+    color: var(--gold);
+}
 
 @media (prefers-reduced-motion: reduce) {
     .ls-glints,
@@ -1225,6 +1378,7 @@ dl.bindings dd {
     .ls-dish-core,
     #hud.low-shield .pip.on,
     #hud.overheated #h-heat,
+    .threat.rear-hot,
     #h-torp[data-state="lock"] {
         animation: none;
     }

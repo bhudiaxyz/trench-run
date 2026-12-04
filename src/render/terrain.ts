@@ -23,9 +23,13 @@
  *   - SurfaceField(gap): with a gap, the rim, the plating either side of the slot the trench is cut
  *     into (TRENCH_SLOT, its edges outlined in glow); the trench floor is TRENCH_DEPTH below it.
  *   - SurfaceField.heightAt(x, z, scroll): the panel top there (contact shadow, bolt scorches).
+ *   - SurfaceField.setCurve(k): bends the plating down with distance (y -= k * d^2, in view space),
+ *     so on the approach the station's limb curves away and flattens as you dive (render/view.ts).
  *
  * Highlights
  *   - Material clipping planes are in world space, so the entry plane works inside a scrolling group.
+ *   - The curve is a vertex bend injected after three's project_vertex chunk, before the clipping and
+ *     fog chunks read mvPosition, so clipping and fog follow the bent plating.
  *   - Each field is a few instanced draws: the cost does not grow with the length of the run.
  *
  * See also: world/waves.ts (TRENCH_HALF), core/game.ts (entryZ, scroll), render/view.ts; CONTRIBUTING.md "14. Terrain".
@@ -36,6 +40,18 @@ import { TRENCH_HALF } from "../world/waves";
 import { hash, hdr, instanced } from "./voxel";
 
 const CELL = 2;
+
+/** Bend a material's vertices down with view-space distance by curve.value (see setCurve). */
+function bendable(m: THREE.Material, curve: { value: number }) {
+    m.onBeforeCompile = (s) => {
+        s.uniforms.uCurve = curve;
+        s.vertexShader = "uniform float uCurve;\n" + s.vertexShader.replace(
+            "#include <project_vertex>",
+            "#include <project_vertex>\nmvPosition.y -= uCurve * dot(mvPosition.xz, mvPosition.xz);\ngl_Position = projectionMatrix * mvPosition;"
+        );
+    };
+    m.customProgramCacheKey = () => "bend";
+}
 /** The trench walls' height (four 2.4 tiers): the surface plating sits this far above the trench floor. */
 export const TRENCH_DEPTH = 9.6;
 /** The rim: surface cells this close to the centre line are the slot the trench is cut into (the walls
@@ -61,6 +77,7 @@ export class SurfaceField {
     private rows = this.P * 6;
     private period = this.P * CELL;
     private base: THREE.Color[] = [];
+    private curve = { value: 0 };
 
     /** gap: leave out the cells within this distance of the centre line (the trench's rim: the plating
      *  on either side of the slot the trench is cut into). */
@@ -202,8 +219,14 @@ export class SurfaceField {
         this.greebles.count = gi;
         for (const m of [this.panels, this.windows, this.lines, this.greebles]) {
             m.instanceMatrix.needsUpdate = true;
+            bendable(m.material as THREE.Material, this.curve);
             this.group.add(m);
         }
+    }
+
+    /** Bend the plating down with distance: y -= k * d^2 (0: flat). */
+    setCurve(k: number) {
+        this.curve.value = k;
     }
 
     setSector(s: Sector) {

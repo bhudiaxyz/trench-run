@@ -48,6 +48,8 @@ export const FIRST_NODES = 5; // a power node on the surface run
 export const FIRST_MODIFIERS = 10; // seeded wave modifiers (ion storm, ace squadron, barrage)
 export const FIRST_PICKUPS = 2; // a shield cell drifts through some dogfights (PICKUP_CHANCE)
 export const FIRST_HUNTERS = 4; // one hunter per dogfight: a fast TIE that dodges your aim
+export const FIRST_FORMATIONS = 3; // pincer and column attacks join the line, vee, swarm and stack
+export const FIRST_CHASERS = 7; // fighters drop in behind you partway down the trench
 /** The share of waves (from FIRST_PICKUPS) whose dogfight carries a shield cell. */
 export const PICKUP_CHANCE = 0.4;
 

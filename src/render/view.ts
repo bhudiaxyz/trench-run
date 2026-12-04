@@ -19,6 +19,7 @@
  *   - warmup(): compile every shader before play.
  *   - cockpit: camera mode (false chase, true first person). threat: 0..1, how close a blocking
  *     obstacle on the ship's line is (main.ts ticks a warning sound from it).
+ *   - setGhost(p): the daily challenge's ghost (store/ghost.ts) at p, or hidden (null).
  *
  * Highlights
  *   - Obstacles on a collision course glow red and pulse (an idea from KR48VR/deathstar-trench-run).
@@ -31,8 +32,16 @@
  *   - Hits: laser strikes throw streaks back toward the shooter; craft and turrets that have taken a
  *     hit smoke and spark; the hunter trails red; a lost shield flashes a voxel shell round the ship.
  *   - Motion: the engines flare with the stick and the roll, the ship spins through an evasive roll,
- *     the trench's floor lights streak with speed and the view widens on the run to the port, and the
- *     finale's camera drifts back and round (all eased to zero at the ends; none with reduced motion).
+ *     the trench's floor lights streak with speed and the view widens on the run to the port and while
+ *     boosting, the finale's camera drifts back and round, and between waves the stars stretch into a
+ *     hyperspace jump and snap back (all eased to zero at the ends; none with reduced motion).
+ *   - Light: the nearest bolts, fireballs and the torpedo each carry a point light (TierSettings
+ *     shotLights, a fixed pool), so shots light the trench walls and the ship's wings as they fire;
+ *     cannon flashes at the wingtips, a pulsing trail behind the torpedo.
+ *   - Debris: destroyed turrets, wall guns and mines throw hull chunks that bounce down the trench.
+ *   - The approach bends the plating down with distance (SurfaceField.setCurve), so the station's
+ *     limb curves away at first and flattens as you dive.
+ *   - Trench chasers sit behind the camera (core/game.ts CHASER_Z) and get no model; the HUD marks them.
  *   - Distance fade: a near-black fog (FADE_NEAR..FADE_FAR), so the far play field is dim and
  *     brightens as it closes in; deeper (DEEP_NEAR..DEEP_FAR) over the surface and in the trench,
  *     eased between stages. The sky, planet and Death Star opt out of fog.
@@ -69,6 +78,7 @@ import {
     type ModelId,
 } from "./models";
 import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField } from "./terrain";
+import { TRENCH_HALF } from "../world/waves";
 import type { TierSettings } from "./tier";
 import { blend, cubesMesh, disposeObject, hdr, idlePose, instanced, type Character, type Cube, type PoseState } from "./voxel";
 
@@ -152,6 +162,31 @@ const PULL_CLIMB = 1.8;
 const PULL_DELAY = 0.7;
 /** Ion storm waves: the fog closes in. */
 const ION_FAR = 115;
+/** Hyperspace between waves: the stars stretch over the last HYPER_IN seconds of the wave-complete
+ *  pause, rushing at up to HYPER_RUSH with HYPER_FOV more view, and snap back over HYPER_OUT. */
+const HYPER_IN = 0.9;
+const HYPER_OUT = 0.7;
+const HYPER_RUSH = 700;
+const HYPER_FOV = 10;
+/** The trench boost widens the view by this much. */
+const BOOST_FOV = 4;
+/** The approach's curve: the plating drops CURVE_K * d^2 at view distance d (about 20 at the horizon),
+ *  easing to flat by the end of the dive. */
+const CURVE_K = 3e-4;
+/** The daily ghost: a translucent X-wing in this colour. */
+const GHOST_COLOR = 0x7fd8ff;
+const GHOST_OPACITY = 0.3;
+/** Shot lights: [colour, intensity, range] for the torpedo, fireballs and bolts; candidates nearer than
+ *  LIGHT_FAR. */
+const LIGHT_TORP: [number, number, number] = [COLORS.torpedo, 60, 22];
+const LIGHT_FIRE: [number, number, number] = [COLORS.fireball, 30, 13];
+const LIGHT_BOLT: [number, number, number] = [COLORS.laser, 24, 12];
+const LIGHT_FAR = -60;
+/** A chaser's shot is drawn (and lit) only once it is this close behind the ship's plane: from behind
+ *  the camera it would fill the view. */
+const REAR_SHOW = 2;
+/** Ground kinds that throw bouncing hull chunks when destroyed. */
+const CHUNKY: Partial<Record<EntKind, boolean>> = { bunker: true, tower: true, node: true, wallgun: true, mine: true };
 const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface Live {
@@ -229,6 +264,22 @@ export class View {
     private camPos = new THREE.Vector3(0, 5, 10);
     private camLook = new THREE.Vector3(0, 3.5, -30);
     private shipVisible = true;
+    /** The daily ghost (setGhost). */
+    private ghostShip: Character = xwingModel();
+    private ghostRoot = new THREE.Group();
+    private ghostOn = false;
+    private ghostX = 0;
+    private ghostY = 0;
+    private ghostRoll = 0;
+    private ghostPose: PoseState = idlePose();
+    /** Seconds since a new wave began after a hyperspace jump (HYPER_OUT and over: none). */
+    private hyperT = HYPER_OUT;
+    private hyperFov = 0;
+    private boostFov = 0;
+    private shotLights: THREE.PointLight[] = [];
+    /** This frame's light candidates: [x, y, z, priority], and which spec each uses. */
+    private lightAt: number[][] = [];
+    private lightSpec: [number, number, number][] = [];
     /** A dark voxel blob on the ground under the ship, to judge height. */
     private shadow = new THREE.Group();
     private shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false });
@@ -286,6 +337,32 @@ export class View {
         }
         this.shadow.visible = false;
         this.scene.add(this.shadow);
+        // The ghost: the X-wing in one translucent unlit material.
+        const ghostMat = new THREE.MeshBasicMaterial({
+            color: hdr(GHOST_COLOR, 0.9),
+            transparent: true,
+            opacity: GHOST_OPACITY,
+            depthWrite: false,
+            toneMapped: false,
+        });
+        this.ghostShip.group.traverse((n) => {
+            const m = n as THREE.Mesh;
+            if (!m.isMesh) return;
+            (m.material as THREE.Material).dispose();
+            m.material = ghostMat;
+        });
+        this.ghostRoot.scale.setScalar(SHIP_SCALE);
+        this.ghostRoot.add(this.ghostShip.group);
+        this.ghostRoot.visible = false;
+        this.scene.add(this.ghostRoot);
+        // Shot lights: always in the scene (at zero intensity when unused) so lit shaders never recompile.
+        for (let i = 0; i < ts.shotLights; i++) {
+            const l = new THREE.PointLight(0xffffff, 0, 10, 1.6);
+            this.shotLights.push(l);
+            this.lightAt.push([0, 0, 0, -Infinity]);
+            this.lightSpec.push(LIGHT_BOLT);
+            this.scene.add(l);
+        }
         // The shield shell: voxels spread evenly over an ellipsoid round the ship (a Fibonacci sphere).
         const cubes: Cube[] = [];
         const ga = Math.PI * (3 - Math.sqrt(5));
@@ -431,7 +508,7 @@ export class View {
     /** Compile every shader in the scene, and render once through the composer, before play. */
     async warmup() {
         // compile() skips invisible objects; show the explosion's parts for the pass.
-        const hidden = [...this.deathStar.hiddenObjects(), this.shadow, this.shell];
+        const hidden = [...this.deathStar.hiddenObjects(), this.shadow, this.shell, this.ghostRoot];
         for (const o of hidden) o.visible = true;
         // A context loss mid-compile makes three's readiness poll throw (restore drops its material
         // records) and its promise never settles; stop waiting then, the restored context recompiles on use.
@@ -459,6 +536,12 @@ export class View {
         return out;
     }
     private projV = new THREE.Vector3();
+
+    /** Show the daily ghost at p (ship-plane x, y), or hide it. */
+    setGhost(p: { x: number; y: number } | null) {
+        this.ghostOn = !!p;
+        if (p) ((this.ghostX = p.x), (this.ghostY = p.y));
+    }
 
     // ---- Sector ------------------------------------------------------------------------------------
 
@@ -497,7 +580,12 @@ export class View {
 
     event(e: GameEvent, d: EventData, game: Game) {
         const fx = this.effects;
-        if (e === "fireball") {
+        if (e === "laser") {
+            // The cannons that just fired (core/game.ts: the gun count has already moved on).
+            const yo = (game.ship.gun - 1) % 2 === 0 ? 0.38 : -0.38;
+            for (const sx of [-1, 1]) fx.muzzle(game.ship.x + sx * 1.05, game.ship.y + yo, -1.4, COLORS.laser);
+        } else if (e === "fireball") {
+            if (d.z > REAR_SHOW) return; // a chaser's, behind the camera
             fx.sparks(d.x, d.y, d.z, COLORS.fireball, 3);
             // A wall gun's muzzle flare: a small hot ring that blooms against the trench wall.
             if (d.kind === "wallgun") fx.ring(d.x * 0.92, d.y, d.z, COLORS.warn, 0.6);
@@ -514,6 +602,13 @@ export class View {
             (fighter ? fx.fighterBlast : fx.blast).call(fx, d.x, d.y, d.z, BLAST_COLOR[k] ?? COLORS.fireball, BLAST_SCALE[k] ?? 1);
             this.shake = Math.max(this.shake, 0.12 + (BLAST_SCALE[k] ?? 1) * 0.08);
             if (fighter) this.punch = Math.min(PUNCH_MAX, this.punch + 0.2 * (BLAST_SCALE[k] ?? 1));
+            if (CHUNKY[k]) {
+                // Hull chunks bounce down the trench (off its walls and floor) or along the plating.
+                const inTrench = game.stage === "trench" && game.entryZ > 0;
+                const floor = inTrench ? this.trenchY + 0.15 : this.surface.heightAt(d.x, d.z, game.scroll) + this.plateY;
+                const n = Math.round(8 * (BLAST_SCALE[k] ?? 1));
+                fx.chunks(d.x, d.y, d.z, COLORS.fireball, n, game.speed, inTrench ? TRENCH_HALF - 0.9 : 0, floor);
+            }
         } else if (e === "spark") fx.hitSparks(d.x, d.y, d.z + 1, COLORS.gold, 6);
         else if (e === "hurt") fx.hitSparks(d.x, d.y, d.z, BLAST_COLOR[d.kind ?? "tie"] ?? COLORS.gold, 9);
         else if (e === "hit") {
@@ -586,7 +681,12 @@ export class View {
         this.t += dt;
         const t = this.t;
         const a = game.alpha;
-        if (this.sectorN !== game.n) this.applySector(game.sector, game.n, game.wave.message, game.wave.mod === "ion");
+        if (this.sectorN !== game.n) {
+            // A wave following another (not a fresh run or a restart): the jump into it snaps back.
+            this.hyperT = this.sectorN >= 0 && game.stage === "space" ? 0 : HYPER_OUT;
+            this.applySector(game.sector, game.n, game.wave.message, game.wave.mod === "ion");
+        }
+        this.hyperT += dt;
         const stage = game.stage;
         const s = game.ship;
         const sx = lerp(s.px, s.x, a),
@@ -648,6 +748,17 @@ export class View {
             this.shell.rotation.y = t * 1.5;
             (this.shell.material as THREE.MeshBasicMaterial).opacity = this.shellK * (0.4 + 0.15 * Math.sin(t * 40));
         }
+        // The daily ghost: banks with its own drift, engines at the ship's thrust.
+        this.ghostRoot.visible = this.ghostOn && game.phase === "play";
+        if (this.ghostRoot.visible) {
+            const dx = this.ghostX - this.ghostRoot.position.x;
+            this.ghostRoll += (clamp(dx / Math.max(dt, 1e-3) * 0.075, -0.75, 0.75) - this.ghostRoll) * k;
+            this.ghostRoot.position.set(this.ghostX, this.ghostY, 0);
+            const gp = Object.assign(this.ghostPose, pose);
+            gp.roll = this.ghostRoll;
+            gp.pitch = gp.flash = 0;
+            this.ghostShip.pose(gp);
+        }
         this.reticle.visible = game.phase === "play" && (stage === "space" || stage === "surface" || stage === "trench");
         this.reticle.position.set(sx, sy, -22);
         this.reticle.scale.setScalar(2.2 + 0.12 * Math.sin(t * 6));
@@ -692,10 +803,14 @@ export class View {
         let portEnt: Ent | undefined;
         let torp: Ent | undefined;
         const d = this.dummy;
+        for (const c of this.lightAt) c[3] = -Infinity;
         for (const e of game.ents) {
             const x = lerp(e.px, e.x, a),
                 y = lerp(e.py, e.y, a),
                 z = lerp(e.pz, e.z, a);
+            if (e.kind === "fireball" && e.mode === 1 && z > REAR_SHOW) continue;
+            if (e.kind === "laser" || e.kind === "fireball" || e.kind === "torpedo")
+                this.lightCandidate(x, y, z, e.kind === "torpedo" ? LIGHT_TORP : e.kind === "fireball" ? LIGHT_FIRE : LIGHT_BOLT);
             if (e.kind === "laser") {
                 if (nl >= MAX_SHOTS) continue;
                 d.position.set(x, y, z);
@@ -719,9 +834,12 @@ export class View {
                 torp = e;
                 this.torpedo.position.set(x, y, z);
                 this.torpedo.rotation.z = this.t * 12;
+                this.torpedo.scale.setScalar(1 + 0.15 * Math.sin(this.t * 30));
+                if (dt > 0) this.effects.trail(x + (Math.random() - 0.5) * 0.2, y + (Math.random() - 0.5) * 0.2, z + 0.7, COLORS.torpedo);
                 continue;
             }
-            if (z < MODEL_FAR) continue;
+            // Trench chasers sit behind the camera: no model (on a tall phone it would fill the foreground).
+            if (z < MODEL_FAR || (e.mode === 4 && isEnemy(e.kind))) continue;
             let l = this.live.get(e.id);
             if (!l) this.live.set(e.id, (l = this.acquire(e, game)));
             seen.add(e.id);
@@ -792,6 +910,15 @@ export class View {
         this.fireballs.instanceMatrix.needsUpdate = true;
         this.torpedo.visible = !!torp;
         this.threat = threat;
+        this.shotLights.forEach((l, i) => {
+            const c = this.lightAt[i];
+            if (c[3] === -Infinity) return void (l.intensity = 0);
+            const [colour, power, range] = this.lightSpec[i];
+            l.position.set(c[0], c[1], c[2]);
+            l.color.setHex(colour);
+            l.intensity = power;
+            l.distance = range;
+        });
 
         // The port's lock marker: brackets that close in and turn green when the shot is lined up.
         this.portZ = portEnt && !portEnt.dead && game.stage === "trench" ? portEnt.z : null;
@@ -806,6 +933,21 @@ export class View {
         }
         // The reticle turns green on a lock.
         for (const m of this.markerMats.slice(0, 5)) m.color.copy(game.lock ? hdr(COLORS.port, 2.8) : hdr(COLORS.gold, 2.4));
+    }
+
+    /** Keep the shot lights on the nearest shots (the torpedo first): replace the weakest candidate. */
+    private lightCandidate(x: number, y: number, z: number, spec: [number, number, number]) {
+        if (!this.shotLights.length || z < LIGHT_FAR || z > 6) return;
+        const pri = (spec === LIGHT_TORP ? 100 : 0) - Math.abs(z);
+        let w = 0;
+        for (let i = 1; i < this.lightAt.length; i++) if (this.lightAt[i][3] < this.lightAt[w][3]) w = i;
+        const c = this.lightAt[w];
+        if (pri <= c[3]) return;
+        c[0] = x;
+        c[1] = y;
+        c[2] = z;
+        c[3] = pri;
+        this.lightSpec[w] = spec;
     }
 
     /**
@@ -940,6 +1082,8 @@ export class View {
             // show the station's curve dropping away beneath the plating.
             if (stage === "approach") edge = lerp(-390, 30, smooth(0.78, 0.92, this.approachU));
             else if (stage !== "surface") entry = game.entryZ;
+            // The station's limb: the plating curves away as it arrives and flattens as you level out.
+            this.surface.setCurve(stage === "approach" ? CURVE_K * (1 - smooth(0.8, 1, this.approachU)) : 0);
             this.surface.update(game.scroll, edge, entry, pulse);
             this.surface.group.position.y = stage === "approach" ? 0 : this.plateY;
         }
@@ -965,7 +1109,16 @@ export class View {
 
         // Dust streaks: the speed field. Stars drift slowly in space; everything rushes by lower down.
         // On the approach the streaks surge mid-dive (a rush of speed), then settle to the surface run.
-        const flying = game.stage === "space" ? 34 : game.speed + this.diveRush;
+        // Hyperspace: in over the end of the wave-complete pause (not in practice, which flies the same
+        // wave again), out over the next wave's first moments.
+        let hyper = 0;
+        if (!REDUCED_MOTION) {
+            if (stage === "boom" && !game.practice) hyper = smooth(BOOM_SECONDS + BOOM_HOLD - HYPER_IN, BOOM_SECONDS + BOOM_HOLD, game.stageT);
+            else if (stage === "space") hyper = 1 - smooth(0, HYPER_OUT, this.hyperT);
+        }
+        this.hyperFov = HYPER_FOV * hyper;
+        this.boostFov += ((game.boosting && !REDUCED_MOTION ? BOOST_FOV : 0) - this.boostFov) * blend(dt, 4);
+        const flying = (game.stage === "space" ? 34 : game.speed + this.diveRush) + HYPER_RUSH * hyper;
         this.dust.update(flying, dt);
 
         // Distance fade: deeper over the surface and in the trench (it eases in as the plating arrives
@@ -1015,7 +1168,7 @@ export class View {
         const calm = this.cockpit || REDUCED_MOTION;
         c.rotation.z += -this.roll * 0.12 + (calm ? 0 : this.diveRoll);
         // A rush of speed in a dive: the field of view widens, then settles.
-        const fov = this.baseFov + (calm ? 0 : this.diveFov + this.rushFov);
+        const fov = this.baseFov + (calm ? 0 : this.diveFov + this.rushFov + this.hyperFov + this.boostFov);
         if (c.fov !== fov) {
             c.fov = fov;
             c.updateProjectionMatrix();

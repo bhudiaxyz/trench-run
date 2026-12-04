@@ -1,5 +1,5 @@
 /**
- * Input — keyboard, touch stick and buttons, and gamepads merged into one Input { x, y, fire, torpedo, roll }.
+ * Input — keyboard, touch stick and buttons, and gamepads merged into one Input { x, y, fire, torpedo, roll, boost }.
  *
  * Purpose
  *   The game never sees devices. This module keeps the held state of every source and hands main.ts
@@ -7,11 +7,11 @@
  *
  * Operations
  *   - setupInput(): key listeners (KeyboardEvent.code, so layouts don't matter), the #t-stick nipplejs
- *     joystick (free 2D, analog: push farther to fly faster) and the #touch [data-k] fire and torpedo
- *     buttons, tracked per finger.
+ *     joystick (free 2D, analog: push farther to fly faster) and the #touch [data-k] fire, torpedo and
+ *     boost buttons, tracked per finger.
  *   - readInput(autofire): held keys and buttons OR'd with every connected gamepad (left stick or d-pad
- *     to fly; A, RT or RB to fire; B, X or LT for the torpedo; LB to roll). With autofire on, the guns
- *     never stop.
+ *     to fly; A, RT or RB to fire; B, X or LT for the torpedo; LB to roll; Y to boost). With autofire
+ *     on, the guns never stop. Boost (E, Y, the » button) is held, and only counts in the trench.
  *   - Evasive roll: a double-tap of left or right (within DOUBLE_TAP_MS), LB toward the stick, or two
  *     quick flicks of the touch stick to one side. It is handed to the game once, in the next readInput().
  *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
@@ -31,7 +31,8 @@ import type { Input } from "../core/physics";
 export const isTouch = matchMedia("(pointer: coarse)").matches;
 
 type Dir = "left" | "right" | "up" | "down";
-type Btn = "fire" | "torpedo";
+type Btn = "fire" | "torpedo" | "boost";
+const BTNS: Btn[] = ["fire", "torpedo", "boost"];
 
 const held: Record<Dir | Btn, boolean> = {
     left: false,
@@ -40,9 +41,10 @@ const held: Record<Dir | Btn, boolean> = {
     down: false,
     fire: false,
     torpedo: false,
+    boost: false,
 };
 /** Fingers holding each touch button (pointerId). */
-const touches: Record<Btn, Set<number>> = { fire: new Set(), torpedo: new Set() };
+const touches: Record<Btn, Set<number>> = { fire: new Set(), torpedo: new Set(), boost: new Set() };
 /** The joystick's analog vector (x right, y up), each -1..1. */
 let stickX = 0,
     stickY = 0;
@@ -75,6 +77,7 @@ export const KEYS: Record<string, Dir | Btn> = {
     KeyB: "torpedo",
     ShiftLeft: "torpedo",
     ShiftRight: "torpedo",
+    KeyE: "boost",
 };
 
 const KEY_HELP = [
@@ -82,6 +85,7 @@ const KEY_HELP = [
     ["Space", "Fire lasers (hold)"],
     ["Double-tap ← → · A D", "Evasive roll"],
     ["X · B · Shift", "Proton torpedo (in the trench)"],
+    ["E (hold)", "Boost (in the trench, for a speed bonus)"],
     ["Esc · P", "Pause"],
     ["C", "Chase / cockpit camera"],
     ["M", "Sound on / off"],
@@ -91,6 +95,7 @@ const TOUCH_HELP = [
     ["●", "Fire lasers (hold)"],
     ["Flick the stick twice", "Evasive roll"],
     ["◎", "Proton torpedo (in the trench)"],
+    ["» (hold)", "Boost (in the trench, for a speed bonus)"],
     ["❚❚", "Pause"],
 ];
 export const HELP = isTouch ? TOUCH_HELP : KEY_HELP;
@@ -126,7 +131,7 @@ export function setupInput() {
         const k = KEYS[e.code];
         if (k) held[k] = false;
     });
-    for (const k of ["fire", "torpedo"] as Btn[]) {
+    for (const k of BTNS) {
         document.querySelector(`#touch [data-k=${k}]`)!.addEventListener("pointerdown", (e) => {
             e.preventDefault();
             touches[k].add((e as PointerEvent).pointerId);
@@ -135,7 +140,7 @@ export function setupInput() {
     }
     const end = (e: PointerEvent) => {
         let any = false;
-        for (const k of ["fire", "torpedo"] as Btn[]) any = touches[k].delete(e.pointerId) || any;
+        for (const k of BTNS) any = touches[k].delete(e.pointerId) || any;
         if (any) syncTouch();
     };
     addEventListener("pointerup", end);
@@ -175,8 +180,7 @@ function setupStick(zone: HTMLElement) {
 
 export function clearInput() {
     for (const k of Object.keys(held) as (Dir | Btn)[]) held[k] = false;
-    touches.fire.clear();
-    touches.torpedo.clear();
+    for (const k of BTNS) touches[k].clear();
     stickX = stickY = 0;
     pendingRoll = 0;
     syncTouch();
@@ -212,6 +216,7 @@ export function pollPads(out?: Input) {
         out.y += ay + (b[12] ? 1 : 0) - (b[13] ? 1 : 0);
         out.fire ||= !!b[0] || !!b[7] || !!b[5];
         out.torpedo ||= !!b[1] || !!b[2] || !!b[6];
+        out.boost ||= !!b[3];
         if (edge(4)) pendingRoll = Math.sign(ax + (b[15] ? 1 : 0) - (b[14] ? 1 : 0)) || 1;
     }
 }
@@ -222,6 +227,7 @@ export function readInput(autofire = false): Input {
         y: (held.up ? 1 : 0) - (held.down ? 1 : 0) + stickY,
         fire: held.fire || touches.fire.size > 0 || autofire,
         torpedo: held.torpedo || touches.torpedo.size > 0,
+        boost: held.boost || touches.boost.size > 0,
     };
     pollPads(out);
     if (pendingRoll) ((out.roll = pendingRoll), (pendingRoll = 0));

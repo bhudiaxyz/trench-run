@@ -19,6 +19,10 @@
  *   - trail(x, y, z, colour): one engine-trail cube; call it every frame or two.
  *   - scorch(x, y, z, colour, speed): a glowing mark where a bolt lands, riding the world past.
  *   - smoke(x, y, z, grey): a puff trailing a damaged ship (lighter in space, where dark smoke vanishes).
+ *   - chunks(x, y, z, colour, n, speed, wall, floor): hull chunks from a destroyed turret, wall gun or
+ *     mine that tumble on for a second or so, riding the world at `speed`, bouncing off the trench walls
+ *     (|x| = wall, 0 for none) and the floor (y = floor).
+ *   - muzzle(x, y, z, colour): a laser cannon's flash, gone in a few frames.
  *   - ring(x, y, z, colour, size): an expanding ring of cubes facing the camera.
  *   - update(dt): moves and shrinks everything; clear() removes it all (a new wave, a restart).
  *
@@ -67,6 +71,9 @@ interface Particle {
     flat: number;
     /** 0: a tumbling cube. > 0: a streak along its velocity, length size + speed * stretch. */
     stretch: number;
+    /** Bounce off walls at |x| = wall (0: none) and a floor at y = floor (NO_FLOOR: none). */
+    wall: number;
+    floor: number;
 }
 
 interface Ring {
@@ -79,6 +86,7 @@ interface Ring {
 }
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+const NO_FLOOR = -1e9;
 
 export class Effects {
     private debris: THREE.InstancedMesh;
@@ -133,7 +141,7 @@ export class Effects {
             scene.add(m);
         }
         for (let i = 0; i < DEBRIS; i++)
-            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3, flat: 1, stretch: 0 });
+            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3, flat: 1, stretch: 0, wall: 0, floor: NO_FLOOR });
         this.flash = new THREE.PointLight(0xffb070, 0, 60, 1.6);
         scene.add(this.flash);
     }
@@ -142,7 +150,7 @@ export class Effects {
         // Reuse the oldest slot (a ring buffer): a pool full of live cubes just recycles.
         const i = this.cursor++ % DEBRIS;
         const p = this.parts[i];
-        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3, flat: 1, stretch: 0 }, o);
+        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3, flat: 1, stretch: 0, wall: 0, floor: NO_FLOOR }, o);
         this.debris.setColorAt(i, colour);
         if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
         p.life = p.max;
@@ -335,6 +343,30 @@ export class Effects {
         });
     }
 
+    /** Hull chunks that tumble on, ride the world at `speed` and bounce off the walls and floor. */
+    chunks(x: number, y: number, z: number, colour: number, n: number, speed: number, wall: number, floor: number) {
+        const hull = hdr(colour, 1.4),
+            hot = hdr(0xffb060, 2.6);
+        for (let i = 0; i < n; i++)
+            this.emit(x, y, z, i % 4 ? hull : hot, {
+                vx: rnd(-9, 9),
+                vy: rnd(2, 9),
+                vz: speed + rnd(-4, 6),
+                max: rnd(1.0, 1.7),
+                size: rnd(0.22, 0.42),
+                spin: rnd(-10, 10),
+                drag: 0.15,
+                grav: 16,
+                wall,
+                floor,
+            });
+    }
+
+    /** A cannon's flash: one hot cube that is gone in a few frames. */
+    muzzle(x: number, y: number, z: number, colour: number) {
+        this.emit(x, y, z, hdr(colour, 4), { max: 0.06, size: 0.42, spin: 0, drag: 0, grav: 0, vz: -6 });
+    }
+
     ring(x: number, y: number, z: number, colour: number, size = 3) {
         if (this.rings.length >= RINGS) this.rings.shift();
         this.rings.push({ x, y, z, life: 0.55, max: 0.55, size });
@@ -369,6 +401,8 @@ export class Effects {
             p.x += p.vx * dt;
             p.y += p.vy * dt;
             p.z += p.vz * dt;
+            if (p.y < p.floor) ((p.y = p.floor), (p.vy = Math.abs(p.vy) * 0.45), (p.vx *= 0.8), (p.spin *= 0.7));
+            if (p.wall > 0 && Math.abs(p.x) > p.wall) ((p.x = Math.sign(p.x) * p.wall), (p.vx = -p.vx * 0.6));
             const f = Math.max(0, p.life / p.max);
             d.position.set(p.x, p.y, p.z);
             const s = Math.max(0.001, p.size * (0.25 + 0.75 * f));

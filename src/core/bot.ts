@@ -69,9 +69,9 @@ export function autopilot(g: Game): Input {
         if (p && g.lock) torpedo = true;
     }
 
-    // Dodge: the closest fireball or mine heading for the ship's plane.
-    for (const e of ahead(-16, 1)) {
-        if (e.kind !== "fireball" && e.kind !== "mine") continue;
+    // Dodge: the closest fireball or mine heading for the ship's plane (a chaser's shot comes from behind).
+    for (const e of ahead(-16, 14)) {
+        if ((e.kind !== "fireball" && e.kind !== "mine") || (e.z > 1 && e.mode !== 1)) continue;
         if (Math.hypot(e.x - s.x, e.y - s.y) < 2.4) {
             tx = s.x + (s.x >= e.x ? 3 : -3);
             if (g.stage !== "trench") ty = s.y + (s.y >= e.y ? 1.5 : -1.5);

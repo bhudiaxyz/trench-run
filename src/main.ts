@@ -10,15 +10,19 @@
  *     explain a missing WebGL2), build the View, build the attract game, pre-compile the shaders
  *     (view.warmup), wait for fonts (capped at 1.5 s), then show the main menu. step() fills the
  *     splash's targeting gauge, names the stage, and yields two frames so it paints even on slow devices.
- *   - showMenu() / startRun(n, salt): switch between the splash menu and a run. Continue starts at the
- *     deepest wave reached; Wave select lists every one reached so far; Daily challenge flies today's
- *     layouts from wave 1 (salt = dailySalt(), best kept per day).
+ *   - showMenu() / startRun(n, salt, practice): switch between the splash menu and a run. Continue
+ *     starts at the deepest wave reached; Wave select lists every one reached so far; Daily challenge
+ *     flies today's layouts from wave 1 (salt = dailySalt(), best kept per day), racing the day's best
+ *     run as a ghost (store/ghost.ts); Trench practice flies a reached wave's trench over and over,
+ *     with nothing recorded; Medals lists the medals earned (core/medals.ts).
  *   - Screens (How to play, Options, Wave select, the pause panel): ui/screens.ts. High scores, Hall
  *     of fame and the game-over name prompt: ui/scores.ts.
  *   - onEvent(e, d): Game events -> sfx, the view's effects, ui/feedback.ts (HUD messages, floating
- *     scores, the wave-complete card), hit-stop, progress saves, game over.
+ *     scores, the wave-complete card), hit-stop, medals and progress saves, game over (a new daily
+ *     best keeps the run's ghost).
  *   - frame(): rAF loop: update the run (unless paused) or the attract game (flown by the autopilot),
- *     drive the HUD and the threat markers (ui/threats.ts), the music (per stage, tempo from low shields), the engine hum and the collision
+ *     drive the HUD, the threat markers (ui/threats.ts) and the targeting readout (ui/targeting.ts), record
+ *     a daily run's track and place its ghost, the music (per stage, tempo from low shields), the engine hum and the collision
  *     warning tick, and view.sync().
  *   - Idle: when nothing simulates (paused, game over, a sheet over the menu, the menu under reduced
  *     motion, or the menu on a touch screen untouched for MENU_IDLE_MS), the loop draws SETTLE seconds
@@ -42,7 +46,9 @@ import "./styles.css";
 import { autopilot } from "./core/bot";
 import { Game, type GameEvent, type EventData, type Stage } from "./core/game";
 import { applyUiColors } from "./core/palette";
-import { record, recordDaily, save, setOption } from "./store/local";
+import { medalsFor } from "./core/medals";
+import { ghostAt, loadGhost, Recorder, saveGhost, type GhostTrack } from "./store/ghost";
+import { addMedals, record, recordDaily, save, setOption } from "./store/local";
 import {
     isMuted,
     setEngine,
@@ -60,7 +66,8 @@ import { View, type Projector } from "./render/view";
 import { drawHud, message, scoreText } from "./ui/hud";
 import { feedback } from "./ui/feedback";
 import { hideResults } from "./ui/results";
-import { howTo, options, pausePanel, waveFacts, waveSelect } from "./ui/screens";
+import { howTo, medalsSheet, options, pausePanel, waveFacts, waveSelect } from "./ui/screens";
+import { drawTargeting, hideTargeting } from "./ui/targeting";
 import { clearThreats, drawThreats } from "./ui/threats";
 import { hallOfFame, highScores, offerScore } from "./ui/scores";
 import { dailySalt } from "./world/waves";
@@ -103,6 +110,11 @@ let paused = false;
 let startN = 0;
 /** The run's wave seed salt: 0 the campaign, dailySalt() a daily challenge (Play again keeps it). */
 let startSalt = 0;
+let startPractice = false;
+/** A daily run's track as it is flown, and the day's best run to race (store/ghost.ts). */
+let recorder: Recorder | null = null;
+let ghost: GhostTrack | null = null;
+const ghostPos = { x: 0, y: 0 };
 let shownN = -1;
 let last = performance.now();
 let warnT = 0;
@@ -196,6 +208,8 @@ function showMenu() {
     $("#boot").classList.add("ready");
     hideResults();
     clearThreats();
+    hideTargeting();
+    view.setGhost(null);
     const today = dailySalt();
     const dailyBest = save.daily.day === today ? save.daily.best : 0;
     $(".ls-best").textContent = [save.best ? `Best ${scoreText(save.best)}` : "", dailyBest ? `Today ${scoreText(dailyBest)}` : ""]
@@ -208,7 +222,12 @@ function showMenu() {
         { label: "New game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
         { label: "Wave select", disabled: save.reached === 0, action: () => waveSelect(startRun) },
         { label: "Daily challenge", hint: dailyBest ? `Best ${dailyBest}` : "New today", action: () => startRun(0, today) },
+        {
+            label: "Trench practice",
+            action: () => waveSelect((n) => startRun(n, 0, true), "Trench practice"),
+        },
         { label: "High scores", action: () => highScores() },
+        { label: "Medals", action: () => medalsSheet() },
         { label: "Hall of fame", action: () => hallOfFame() },
         { label: "How to play", action: () => howTo() },
         { label: "Options", action: () => options(showMenu, applyAssist) },
@@ -221,11 +240,14 @@ function applyAssist() {
     if (game) game.assist = save.assist ? 1 : 0;
 }
 
-function startRun(n: number, salt = 0) {
+function startRun(n: number, salt = 0, practice = false) {
     unlock();
     startN = n;
     startSalt = salt;
-    game = new Game(n, { assist: save.assist ? 1 : 0, touch: isTouch, salt });
+    startPractice = practice;
+    game = new Game(n, { assist: save.assist ? 1 : 0, touch: isTouch, salt, practice, stage: practice ? "trench" : "space" });
+    recorder = salt ? new Recorder() : null;
+    ghost = salt ? loadGhost(salt) : null;
     game.onEvent = onEvent;
     shownN = -1;
     paused = false;
@@ -234,6 +256,7 @@ function startRun(n: number, salt = 0) {
     clearInput();
     hideResults();
     clearThreats();
+    hideTargeting();
     $("#boot").classList.remove("ready");
     $("#pause").classList.remove("open");
     $("#hud").hidden = false;
@@ -247,9 +270,12 @@ function onEvent(e: GameEvent, d: EventData) {
     view.event(e, d, g);
     feedback(e, d, g, project);
     if (e === "hit") hitStop = HIT_STOP;
+    if (e === "clear" && !g.practice) addMedals(medalsFor(g.stats));
     if (e === "over") {
         record(g.score, g.n);
-        const note = g.salt && recordDaily(g.salt, g.score) ? "a new daily best" : "";
+        const best = !!g.salt && recordDaily(g.salt, g.score);
+        if (best && recorder) saveGhost(recorder.track(g.salt));
+        const note = best ? "a new daily best" : "";
         showPause("over", note);
         const level = `${g.salt ? "Daily · " : ""}Wave ${g.n + 1} - ${g.wave.name}`;
         offerScore(g.score, level, () => game === g, () => showPause("over", note));
@@ -260,9 +286,10 @@ function showPause(kind: "pause" | "over", note = "") {
     paused = true;
     clearInput();
     clearThreats();
+    hideTargeting();
     setEngine(0);
     pausePanel(kind, game!, {
-        again: () => startRun(startN, startSalt),
+        again: () => startRun(startN, startSalt, startPractice),
         resume,
         restart,
         menu: showMenu,
@@ -282,7 +309,7 @@ function restart() {
     if (!game) return;
     resume();
     if (game.phase === "play") {
-        game.load(game.n, "space");
+        game.load(game.n, game.practice ? "trench" : "space");
         shownN = -1;
     }
 }
@@ -348,10 +375,15 @@ function frame(now: number) {
             governor.reset();
             hideResults();
             showIntro(game.n, game.wave.name, game.sector.planet, waveFacts(game));
-            record(game.score, game.n);
+            if (!game.practice) record(game.score, game.n);
         }
         drawHud(game, save.best);
-        if (!paused) drawThreats(game, project);
+        if (!paused) {
+            drawThreats(game, project);
+            drawTargeting(game);
+            if (game.phase === "play") recorder?.push(game.n, game.time, game.ship.x, game.ship.y);
+        }
+        view.setGhost(ghost && game.phase === "play" && ghostAt(ghost, game.n, game.time, ghostPos) ? ghostPos : null);
         const playing = game.phase === "play" && !paused;
         setMusic(MUSIC_FOR[game.stage]);
         setMusicIntensity(playing ? (game.shields <= 1 ? 1 : game.shields <= 3 ? 0.4 : 0) : 0);
@@ -366,6 +398,7 @@ function frame(now: number) {
         }
     } else {
         current = attract;
+        view.setGhost(null);
         pollPads();
         if (touring) {
             attract.update(dt, autopilot(attract));
@@ -399,7 +432,7 @@ function wireEvents() {
         if (e.code === "KeyC" && game && !sheetOpen()) toggleCamera();
         if (game && paused && e.code === "KeyR" && game.phase !== "over") restart();
         if (game && paused && e.code === "KeyQ") showMenu();
-        if (game && paused && e.code === "Enter" && game.phase === "over" && !sheetOpen()) startRun(startN, startSalt);
+        if (game && paused && e.code === "Enter" && game.phase === "over" && !sheetOpen()) startRun(startN, startSalt, startPractice);
         const arrow = ARROWS[e.code];
         if (inMenu() && arrow) {
             e.preventDefault();

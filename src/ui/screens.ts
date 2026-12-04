@@ -1,6 +1,6 @@
 /**
- * Screens — the sheets and panels around a run: How to play, Options, Wave select, and the pause /
- * game-over panel.
+ * Screens — the sheets and panels around a run: How to play, Options, Wave select (also for Trench
+ * practice), Medals, and the pause / game-over panel.
  *
  * Purpose
  *   The menus' content and layout, kept out of main.ts. Each screen takes callbacks for whatever it
@@ -10,7 +10,9 @@
  *   - howTo(then?): the How to play sheet with its turntable previews; Start / Back runs `then`.
  *   - options(then?, onAssist?): Auto-fire, Aim assist, Camera, Sound. onAssist applies the new aim assist
  *     to a run in progress.
- *   - waveSelect(start): every wave reached so far; picking one starts it.
+ *   - waveSelect(start, title?): every wave reached so far; picking one starts it (Trench practice
+ *     passes its own start and title).
+ *   - medalsSheet(): each medal (core/medals.ts), how to earn it, and how often you have.
  *   - pausePanel(kind, game, hooks): the pause or game-over panel (#pause) and its buttons.
  *   - waveFacts(game): the wave intro's one-line summary.
  *   - bindings(): the controls table (player/input.ts HELP), escaped.
@@ -19,6 +21,7 @@
  * and progress".
  */
 import type { Game } from "../core/game";
+import { MEDALS, type MedalId } from "../core/medals";
 import { markHelpSeen, save, setOption } from "../store/local";
 import { isMuted, toggleMute } from "../fx/audio";
 import { HELP } from "../player/input";
@@ -83,11 +86,25 @@ export function options(then?: () => void, onAssist?: () => void) {
     draw();
 }
 
-export function waveSelect(start: (n: number) => void) {
+export function waveSelect(start: (n: number) => void, title = "Wave select") {
     showSheet({
-        title: "Wave select",
+        title,
         body: waveSelectBody(save.reached, (n) => (closeSheet(), start(n))),
         actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
+    });
+}
+
+export function medalsSheet() {
+    const rows = (Object.keys(MEDALS) as MedalId[])
+        .map((id) => {
+            const n = save.medals[id] ?? 0;
+            return `<li${n ? ` class="won"` : ""}><b>${esc(MEDALS[id].name)}</b><span>${esc(MEDALS[id].how)}</span><em>${n ? `×${n}` : "—"}</em></li>`;
+        })
+        .join("");
+    showSheet({
+        title: "Medals",
+        body: `<p class="cr-note">Earned wave by wave, shown on the wave-complete card.</p><ul class="medal-list">${rows}</ul>`,
+        actions: [{ label: "Back", primary: true, kbd: "Esc", action: closeSheet }],
     });
 }
 
@@ -106,7 +123,7 @@ export function pausePanel(kind: "pause" | "over", g: Game, hooks: PauseHooks) {
     const el = $("#pause");
     el.dataset.kind = kind;
     $("#pause-title").textContent = kind === "over" ? "Game over" : "Paused";
-    const daily = g.salt ? "Daily challenge · " : "";
+    const daily = g.practice ? "Trench practice · " : g.salt ? "Daily challenge · " : "";
     $("#pause .p-score").textContent =
         kind === "over"
             ? `${daily}Score ${g.score} · best ${Math.max(save.best, g.score)} · reached wave ${g.n + 1}${hooks.note ? ` · ${hooks.note}` : ""}`

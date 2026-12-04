@@ -9,7 +9,8 @@
  *     identical DOM writes still cost a style recalculation every frame on phones. Top bar: the wave
  *     and its sector, the stage name and a stage progress bar. Bottom bar: six shield pips, the guns'
  *     heat (red and blinking while overheated), score, best, the torpedo prompt ("align with the port",
- *     then "lock: fire!"), and the combo multiplier while a chain of kills is running.
+ *     then "lock: fire!"), the Force and Boost tags in the trench, and the combo multiplier while a
+ *     chain of kills is running.
  *   - message(text, ms, visible): a fading status line ("The Death Star is destroyed", "Use the
  *     Force"); visible = false only announces it to screen readers (the approach's voxel text).
  *   - cheer(text, ms): the large victory line when the Death Star goes ("Great shot, kid").
@@ -125,6 +126,13 @@ export function drawHud(g: Game, best: number) {
     }
     cls("h-force", "on", g.stage === "trench" && g.force);
     $("h-force").hidden = !(g.stage === "trench");
+    // Boost: shown in the trench, lit while held; the touch button lights only there (body.trench).
+    cls("h-boost", "on", g.boosting);
+    $("h-boost").hidden = !(g.stage === "trench");
+    if (last.get("trench") !== g.stage) {
+        last.set("trench", g.stage);
+        document.body.classList.toggle("trench", g.stage === "trench");
+    }
     // The combo multiplier, only while a chain is running.
     put("h-combo", g.combo > 1 ? `×${g.combo}` : "");
     cls("h-combo", "show", g.combo > 1);

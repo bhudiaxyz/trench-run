@@ -7,6 +7,28 @@ trench and fire a proton torpedo into the exhaust port. Then do it again, harder
 It is an unofficial fan project: all art is procedural voxels and all sound is synthesised in the
 browser, with no Lucasfilm assets.
 
+## Contents
+
+1. [Goals](#1-goals)
+2. [The phases of the original, and where they live](#2-the-phases-of-the-original-and-where-they-live)
+3. [Architecture](#3-architecture)
+4. [Reuse map](#4-reuse-map)
+5. [Flight](#5-flight)
+6. [Coordinates and time](#6-coordinates-and-time)
+7. [Procedural waves](#7-procedural-waves)
+8. [Game rules](#8-game-rules)
+9. [Input](#9-input)
+10. [Rendering](#10-rendering)
+11. [Palette and sectors](#11-palette-and-sectors)
+12. [Voxel models](#12-voxel-models)
+13. [Backdrop](#13-backdrop)
+14. [Terrain](#14-terrain)
+15. [Effects](#15-effects)
+16. [Audio](#16-audio)
+17. [UI, menus and progress](#17-ui-menus-and-progress)
+18. [Quality tiers](#18-quality-tiers)
+19. [Checks and tooling](#19-checks-and-tooling)
+
 ## 1. Goals
 
 - **Faithful phases.** The structure of the 1983 game, as described at
@@ -38,7 +60,8 @@ browser, with no Lucasfilm assets.
 ```
 core/    pure rules, no DOM, no three.js (runs headless under Node)
   game.ts        the simulation: stages, entities, collisions, shields, scoring, events
-  physics.ts     fixed tick, ship movement, flight bounds
+  medals.ts      per-wave medals from the wave's stats
+  physics.ts     fixed tick, ship movement, flight bounds, the roll and the boost
   difficulty.ts  per-wave knobs in bands
   palette.ts     sectors, colours (pure: HSL to hex done here)
   names.ts       wave names, approach messages
@@ -52,12 +75,13 @@ render/          three.js (reads the Game, never writes it)
   terrain.ts     surface and trench; preview.ts How-to turntables; tier.ts quality
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
 player/input.ts  keyboard, touch stick and buttons, gamepads
-ui/              hud.ts, menu.ts, screens.ts (How to play, Options, Wave select, pause), feedback.ts
-                 (events to HUD), threats.ts (threat markers), results.ts (the wave card), scores.ts
-                 (High scores, Hall of Fame, the name prompt)
-store/           persistence: local.ts (localStorage progress, options, High scores, daily best),
-                 remote.ts (the online Hall of Fame over Supabase's REST API; game-agnostic;
-                 db/high_scores.sql)
+ui/              hud.ts, menu.ts, screens.ts (How to play, Options, Wave select, Medals, pause),
+                 feedback.ts (events to HUD), threats.ts (threat markers), targeting.ts (the trench's
+                 range readout), results.ts (the wave card), scores.ts (High scores, Hall of Fame, the
+                 name prompt)
+store/           persistence: local.ts (localStorage progress, options, High scores, daily best,
+                 medals), ghost.ts (the daily challenge's best run, flown again as a ghost), remote.ts
+                 (the online Hall of Fame over Supabase's REST API; game-agnostic; db/high_scores.sql)
 main.ts          composition root: state, run flow, the frame loop, input wiring
 ```
 
@@ -91,6 +115,11 @@ close round (`Game.boundX`, eased, starting 70 units before the entrance). The c
 **Evasive roll.** `Input.roll` (-1 or 1) starts `ROLL_SECONDS` (0.42 s) of sideways flight at
 `ROLL_SPEED` (1.7) times top speed, then `ROLL_CD` (1.4 s) before the next. Fireballs pass through a
 rolling ship; obstacles, fighters and mines still hit. The validator ignores rolls, so they only add routes.
+
+**Boost.** Holding `Input.boost` in the trench runs it at `BOOST` (1.25x). The validator proves every
+trench at that speed (a slower run only has more time), which left every campaign layout unchanged:
+all 120 already passed at 1.3x. Each second boosted in a trench attempt scores `BOOST_POINTS` (600)
+with the port hit (the `speed` event).
 
 ## 6. Coordinates and time
 
@@ -129,6 +158,21 @@ stay running down `HUNTER_IGNORED` (2x) as fast while you are not chasing it.
 **Daily challenge.** `waveFor(n, salt)`: salt 0 is the campaign (its seeds unchanged); the daily
 challenge passes `dailySalt()`, the UTC date as yyyymmdd, so every player gets the same new layouts
 that day at the campaign's difficulty. Each generated trench still goes through the validator.
+
+**Formations.** Spawn patterns are line, vee, swarm and stack, and from wave 3 (`FIRST_FORMATIONS`,
+own stream) 40% of groups of three or more fly as a `pincer` (each half from its own side, wide) or
+a `column` (one behind another, 9 apart, so they attack in turn). Every group of `FORMATION_MIN` (3)
+or more is a formation: shooting all of it down pays `POINTS.formation` (750) per fighter, times the
+combo (the `formation` event). One that gets away (or is rammed) spoils it.
+
+**Trench chasers.** From wave 7 (`FIRST_CHASERS`, own stream; three from wave 16) fighters drop in
+behind the ship 30-50% of the way down the trench (`Wave.chasers`). They sit at `CHASER_Z` (13),
+behind the camera and inside the cull line, shadow the ship, and fire forward (`Ent.mode` 4; their
+shots are fireballs with mode 1, which neither home nor ride the world) for `CHASER_DWELL` (9 s),
+then break off. They can't be shot: jink or roll. The view gives them no model (on a tall phone the
+pulled-back camera would put one in the foreground) and draws their shots only once past the camera;
+`ui/threats.ts` marks each with a red chevron above the bottom bar, blinking just before it fires.
+The validator is unaffected (they are not obstacles).
 
 ## 8. Game rules
 
@@ -172,8 +216,19 @@ lets go at 0.85.
 of the port and any Force bonus.
 
 **Wave stats.** `Game.stats` (`WaveStats`) counts each wave's bolts fired and hits, kills, close calls,
-best combo, shields lost and the score it started from; `load()` starts it fresh. `ui/results.ts`
-shows it in the wave-complete pause.
+best combo, shields lost, formations downed, the Force bonus, the seconds from the hunter's arrival to
+its kill and the score it started from; `load()` starts it fresh. `ui/results.ts` shows it in the
+wave-complete pause.
+
+**Medals** (`core/medals.ts`, from the wave's stats): Untouched (no shield lost), Marksman
+(`MARKSMAN_RATE` 60% of at least `MARKSMAN_SHOTS` 30 bolts hit), Ace (the hunter down within
+`ACE_SECONDS`, 7, of arriving), The Force, and Flight leader (`LEADER_FORMATIONS`, 2, formations
+downed). The wave card lists the wave's; `save.medals` counts them (not in trench practice), and the
+Medals sheet shows each with how to earn it.
+
+**Trench practice** (`GameOpts.practice`): a reached wave's trench, from its entrance. A hit flashes
+and spoils the clean run but costs no shield; each port hit plays the finale and flies the same
+trench again. Nothing is recorded (best, reached, medals, scores).
 
 **Aim assist** (`Game.assist`, 0..1): when a target (fighter, turret, node, wall gun or mine) sits
 within `ASSIST_CONE` (0.09, as |offset| / distance) of the ship's line, between 6 and 110 ahead, each
@@ -183,9 +238,10 @@ progress)`. Ground targets bend in x only and keep the surface dive.
 ## 9. Input
 
 Keyboard (arrows or WASD to fly, Space to fire, X, B or Shift for the torpedo, a double-tap of left or
-right to roll, Esc or P to pause, C camera, M sound), gamepad (left stick or d-pad; A, RT or RB fire;
-B, X or LT torpedo; LB roll toward the stick; Start pause), touch (an analog nipplejs stick, flicked
-twice to one side to roll, a fire button, a torpedo button that lights on lock). Double taps and
+right to roll, E held to boost, Esc or P to pause, C camera, M sound), gamepad (left stick or d-pad;
+A, RT or RB fire; B, X or LT torpedo; LB roll toward the stick; Y boost; Start pause), touch (an
+analog nipplejs stick, flicked twice to one side to roll, a fire button, a torpedo button that
+lights on lock, and a small boost button above it, lit in the trench). Double taps and
 flicks count within `DOUBLE_TAP_MS` (280 ms). Auto-fire is an
 option (default on for touch) and pauses in the trench so the Force bonus stays possible. Aim assist
 is another (`save.assist`, default on for touch). Losing a shield freezes the run for a 70 ms
@@ -247,6 +303,27 @@ height. A bolt that lands on the surface (the `impact` event) throws sparks and 
 scorch cube that rides the world past. Wall guns flare a small ring at the muzzle. Over the last 160
 units to the port the trench's glow strips strobe red (a steady tint under `prefers-reduced-motion`).
 At two shields or fewer a wing trails smoke and sparks.
+
+**Shot lights.** `TierSettings.shotLights` point lights (high 4, mobile-high 2, mid 1, low 0) ride the
+nearest bolts, fireballs and the torpedo (first) within 60 ahead, so shots light the trench walls,
+the plating and the ship's wings as it fires. The pool is fixed and stays in the scene at zero
+intensity, so lit shaders never recompile. Each volley also flashes a cube at the two cannons that
+fired, and the torpedo pulses with a trail.
+
+**Approach curve.** On the approach the plating is bent down with view distance in its vertex shader
+(`SurfaceField.setCurve`, `y -= CURVE_K d^2`, about 20 units at the horizon), easing flat from 80% to
+the end: the station's limb curves away and flattens as you level out. The bend is injected after
+three's `project_vertex` chunk, before clipping and fog read `mvPosition`, so both follow it.
+
+**Hyperspace.** Over the last `HYPER_IN` (0.9 s) of the wave-complete pause the dust streaks rush at
+up to `HYPER_RUSH` and the view widens by `HYPER_FOV`; the next wave starts mid-jump and they snap
+back over `HYPER_OUT` (0.7 s). Not in trench practice, not on a fresh run or a restart, and not under
+`prefers-reduced-motion`. Boosting widens the view by `BOOST_FOV` (4).
+
+**The ghost.** A daily run records the ship's path (`store/ghost.ts`: two bytes a sample, 20 a
+second, per wave, under `tr-ghost`, apart from `tr-save`); a run that sets the day's best keeps it,
+and later daily runs that day show it as a translucent X-wing (`View.setGhost`) to race. A position
+track rather than inputs: no second simulation, and analog input needs no quantising.
 
 **Centring.** The chase camera looks straight down -z with a fixed small downward tilt, and follows the
 ship across only by `FOLLOW_X` (0.35), so the level's centre line (the trench's vanishing point) stays in
@@ -361,7 +438,9 @@ later; the view lifts the bloom briefly (`PUNCH_MAX`). Laser strikes (`hitSparks
 streaks back toward the shooter, on craft and turrets that survive the hit (`hurt` event), shot-down
 fireballs, obstacles and the hull. Anything that has taken a hit (`Ent.hits`) smokes (lighter in
 space), burns and sparks until it dies; the hunter trails red. A lost shield flashes a see-through
-shell of voxels round the ship (`SHELL_CUBES`, fading at `SHELL_FADE`). The view clears every effect as the surface run and the trench begin, so nothing can carry
+shell of voxels round the ship (`SHELL_CUBES`, fading at `SHELL_FADE`). Destroyed turrets, wall guns
+and mines throw hull chunks (`chunks`) that ride the world and bounce off the trench walls and floor
+(or the plating) for a second or so. The view clears every effect as the surface run and the trench begin, so nothing can carry
 over from the stage before (all would have faded anyway: the longest lives about 1.5 s). One
 instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
 point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
@@ -384,16 +463,20 @@ gold capitals with a glow over a gold rule, the tagline is tilted back slightly 
 buttons, panels and the wave card are square black glass edged in thin gold rules, with wide-tracked
 uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
 
- Continue, New game, Wave select, Daily challenge, High scores, Hall of fame,
+ Continue, New game, Wave select, Daily challenge, Trench practice, High scores, Medals, Hall of fame,
 How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
 camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores,
-the day's daily-challenge best in `save.daily`) lives in `localStorage` under `tr-save`; new fields merge over defaults, so
-older saves load unchanged.
+the day's daily-challenge best in `save.daily`, medal counts in `save.medals`) lives in `localStorage` under `tr-save`; new
+fields merge over defaults, so older saves load unchanged. The daily ghost has its own key, `tr-ghost`.
 
 **HUD additions.** A Guns heat bar in the bottom bar (red and blinking while overheated).
 `ui/threats.ts` marks dangers from a fixed pool of 12 elements: a red diamond on each fireball
 `Game.onCourse()` says will reach the ship within 2 s, red brackets on the hunter, and edge
-chevrons for attacking fighters (or those fireballs) off screen. It is decorative (`aria-hidden`).
+chevrons for attacking fighters (or those fireballs) off screen, and red chevrons for trench chasers.
+It is decorative (`aria-hidden`). In the trench, once the port is within 420, the targeting readout
+(`ui/targeting.ts`, below the top bar) counts the range down, closes its rails, and shows the port's
+offset from your line as a small square to centre; it turns green on a lock. The Force and Boost tags
+sit beside the torpedo prompt.
 The wave-complete card (`ui/results.ts`, a status region) shows the wave's stats through the
 `BOOM_HOLD` pause and hides as the next wave starts. Game events reach the HUD through
 `ui/feedback.ts`, and the sheets and pause panel live in `ui/screens.ts`, so `main.ts` keeps only
@@ -421,7 +504,8 @@ secrets, which the deploy workflow's build job reads (it names that environment)
 ## 18. Quality tiers
 
 `high`, `mobile-high`, `mid`, `low`, chosen from the GPU string, with a `?tier=` override and a runtime
-Governor that steps resolution, bloom and dust down if frames stay slow.
+Governor that steps resolution, bloom and dust down if frames stay slow. Tiers also set the shot-light
+count (section 10).
 
 **Idle** (`main.ts`, the approach of thrust-force). Phones and tablets cap rendering at `maxFps`. When
 nothing simulates (paused, game over, a sheet open over the menu, the menu under
@@ -436,8 +520,9 @@ idle suspended. The smoke test checks that a paused run idles and that resuming 
 
 - `npm run check`: headless logic checks (waves, progression, validator, full autopilot runs, shield,
   miss and wave-complete rules, aim assist, combo, near miss, power node, modifiers, laser heat, the
-  roll, the clean-run bonus, the hunter, wave stats, the daily challenge's seeds and best, and the
-  fireball threat test). No browser needed.
+  roll, the clean-run bonus, the hunter, wave stats, the daily challenge's seeds and best, the
+  fireball threat test, trench chasers, the boost and its bonus (every trench validated at the boost
+  speed), formations, medals, trench practice and the daily ghost's track). No browser needed.
 - `npm run typecheck`, `npm run build`.
 - `python scripts/smoke.py`: browser smoke test on desktop and two phone layouts (Playwright), with a
   screenshot of every stage.

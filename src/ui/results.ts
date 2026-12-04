@@ -3,10 +3,11 @@
  *
  * Purpose
  *   Shows how the wave went, so the pause before the next one rewards a good run and shows where
- *   the points came from: kills, hit rate, close calls, best combo, shields lost, the wave's score.
+ *   the points came from: kills, hit rate, close calls, best combo, formations downed, shields lost,
+ *   the wave's score, and any medals (core/medals.ts) it earned.
  *
  * Operations
- *   - showResults(game, bonus): fills and shows the card from game.stats (on the "clear" event).
+ *   - showResults(game, bonus, medals): fills and shows the card from game.stats (on the "clear" event).
  *   - hideResults(): hides it (the next wave starts, a restart, the menu).
  *
  * Highlights
@@ -17,16 +18,18 @@
  * "17. UI, menus and progress".
  */
 import type { Game } from "../core/game";
+import { MEDALS, type MedalId } from "../core/medals";
 
 const el = () => document.getElementById("results")!;
 
-export function showResults(g: Game, bonus: number) {
+export function showResults(g: Game, bonus: number, medals: MedalId[]) {
     const s = g.stats;
     const rows: [string, string][] = [
         ["Kills", `${s.kills}`],
         ["Hit rate", s.shots ? `${Math.round((100 * s.hits) / s.shots)}%` : "—"],
         ["Close calls", `${s.near}`],
         ["Best combo", `×${s.bestCombo}`],
+        ...(s.formations ? ([["Formations", `${s.formations}`]] as [string, string][]) : []),
         ["Shields lost", `${s.shieldsLost}`],
         ["Wave score", `${g.score - s.start}`],
     ];
@@ -44,6 +47,12 @@ export function showResults(g: Game, bonus: number) {
         dl.append(dt, dd);
     }
     card.replaceChildren(title, sub, dl);
+    if (medals.length) {
+        const m = document.createElement("p");
+        m.className = "medals";
+        m.textContent = `Medals: ${medals.map((id) => MEDALS[id].name).join(" · ")}`;
+        card.append(m);
+    }
     card.hidden = false;
 }
 

@@ -4,7 +4,7 @@
  * Purpose
  *   Scales visual cost to the device so older phones and laptops stay smooth while current
  *   desktops get the full look. A scene of instanced voxels is cheap, so the tiers only trade
- *   resolution, anti-aliasing, bloom and dust count.
+ *   resolution, anti-aliasing, bloom, dust count and the shot lights.
  *     high         desktop discrete GPU / Apple Silicon: DPR 2, 4x MSAA, bloom, uncapped frame rate
  *     mobile-high  flagship phone / tablet, any WebGL2 iPad / iPhone: DPR 2 (<= 3.7 MP), 2x MSAA, bloom, 60 fps cap
  *     mid          modern integrated GPU, 2019-21 phones: DPR 1.5 (<= 2.1 MP), 2x MSAA, bloom, 60 fps
@@ -38,6 +38,9 @@ export interface TierSettings {
     bloom: boolean;
     /** Dust streaks in the speed field. */
     particles: number;
+    /** Point lights carried by the nearest bolts, fireballs and the torpedo (render/view.ts). Fixed per
+     *  tier: every lit shader is compiled for this many, so the count never changes in play. */
+    shotLights: number;
 }
 
 const MP = 1e6;
@@ -49,6 +52,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         msaa: 4,
         bloom: true,
         particles: 260,
+        shotLights: 4,
     },
     "mobile-high": {
         dprCap: 2,
@@ -57,6 +61,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         msaa: 2,
         bloom: true,
         particles: 200,
+        shotLights: 2,
     },
     mid: {
         dprCap: 1.5,
@@ -65,6 +70,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         msaa: 2,
         bloom: true,
         particles: 200,
+        shotLights: 1,
     },
     low: {
         dprCap: 1,
@@ -73,6 +79,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         msaa: 0,
         bloom: false,
         particles: 200,
+        shotLights: 0,
     },
 };
 

@@ -68,12 +68,18 @@
             <div class="h-aim">
                 <span id="h-torp" role="status" aria-live="polite"></span>
                 <span id="h-force" hidden>Force</span>
+                <span id="h-boost" hidden>Boost</span>
                 <span id="h-combo" aria-label="Score multiplier"></span>
             </div>
             <div id="h-cheer" role="status" aria-live="polite"></div>
             <div id="h-msg" role="status" aria-live="polite"></div>
             <div id="h-float" aria-hidden="true"></div>
             <div id="h-threats" aria-hidden="true"></div>
+            <div id="targeting" aria-hidden="true" hidden>
+                <span class="tg-label">Range</span>
+                <span class="tg-range"></span>
+                <span class="tg-scope"><i class="tg-l"></i><i class="tg-r"></i><b class="tg-port"></b></span>
+            </div>
             <section id="results" class="results" role="status" hidden></section>
         </div>
         <div id="flash" aria-hidden="true"></div>
@@ -81,6 +87,7 @@
         <div id="touch">
             <div id="t-stick" aria-label="Joystick: fly your ship"></div>
             <button data-k="torpedo" aria-label="Proton torpedo">◎</button>
+            <button data-k="boost" aria-label="Boost (hold, in the trench)">»</button>
             <button data-k="fire" aria-label="Fire lasers">●</button>
             <button id="t-pause" aria-label="Pause">❚❚</button>
         </div>

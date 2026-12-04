@@ -14,10 +14,15 @@
  *   13. The local High scores table.
  *   14..20. Laser heat, the evasive roll, the clean-trench bonus, the hunter, per-wave stats, the
  *      daily challenge's seeds and best, and the threat test for fireballs on course.
+ *   21..26. Trench chasers, the trench boost and its speed bonus, formations, medals, trench
+ *      practice, and the daily ghost's track.
  */
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, progress } from "../src/core/difficulty.ts";
 import {
+    BOOST_POINTS,
+    CHASER_DWELL,
+    CHASER_Z,
     COMBO_STEP,
     COMBO_WINDOW,
     Game,
@@ -26,13 +31,16 @@ import {
     MAX_SHIELDS,
     NODE_SLOW,
     POINTS,
+    FORMATION_MIN,
     type GameEvent,
     type Stage,
     type WaveStats,
 } from "../src/core/game.ts";
-import { FIRST_HUNTERS } from "../src/core/difficulty.ts";
-import { ROLL_CD, ROLL_SECONDS, SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
-import { addLocalScore, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local.ts";
+import { FIRST_CHASERS, FIRST_FORMATIONS, FIRST_HUNTERS } from "../src/core/difficulty.ts";
+import { BOOST, ROLL_CD, ROLL_SECONDS, SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
+import { addLocalScore, addMedals, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local.ts";
+import { ACE_SECONDS, MARKSMAN_SHOTS, medalsFor } from "../src/core/medals.ts";
+import { GHOST_STEP, decodeGhost, ghostAt, Recorder } from "../src/store/ghost.ts";
 import { dailySalt, freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
 
 let failed = 0;
@@ -44,10 +52,10 @@ const ok = (cond: boolean, msg: string) => {
 };
 const section = (s: string) => console.log("\n" + s);
 
-section("1. Waves 1..120 generate and every trench is flyable");
+section("1. Waves 1..120 generate and every trench is flyable, at the boost speed too");
 for (let n = 0; n < 120; n++) {
     const w = waveFor(n);
-    ok(validateTrench(w.trench.items, w.trench.port, w.d.trenchSpeed, w.trench.length), `wave ${n + 1} trench validates`);
+    ok(validateTrench(w.trench.items, w.trench.port, w.d.trenchSpeed * BOOST, w.trench.length), `wave ${n + 1} trench validates`);
     const wanted = w.d.blockers;
     const got = w.trench.items.filter((i) => freeRects(i)).length;
     ok(got === wanted || (wanted > 0 && got > 0), `wave ${n + 1} blockers ${got}/${wanted}`);
@@ -165,7 +173,7 @@ section("5. A missed torpedo costs a shield and the trench is flown again");
 }
 
 // Reach into the Game's private helpers for set-piece tests.
-type Inner = { mk: Function; damage: Function; setStage: Function; portHit: Function };
+type Inner = { mk: Function; damage: Function; setStage: Function; portHit: Function; spawnGroup: Function };
 const inner = (g: Game) => g as unknown as Inner;
 const idle = { x: 0, y: 0, fire: false, torpedo: false };
 
@@ -453,6 +461,125 @@ section("20. Threats: a fireball aimed at the ship is on course; one wide of it 
     const wide = inner(g).mk("fireball", g.ship.x + 6, g.ship.y, -30, { r: 0.55, vz: 30 });
     const far = inner(g).mk("fireball", g.ship.x, g.ship.y, -120, { r: 0.55, vz: 30 });
     ok(g.onCourse(aimed) && !g.onCourse(wide) && !g.onCourse(far), "only the close, aimed fireball is a threat");
+}
+
+section("21. Trench chasers: from FIRST_CHASERS they drop in behind, fire forward, and break off");
+{
+    ok(waveFor(FIRST_CHASERS - 2).chasers === null && !!waveFor(FIRST_CHASERS - 1).chasers, `chasers from wave ${FIRST_CHASERS}`);
+    const n = FIRST_CHASERS - 1;
+    const g = new Game(n, { stage: "trench" });
+    g.ents = []; // no obstacles, and no port: the run doesn't end before they break off
+    const ev: string[] = [];
+    g.onEvent = (e, d) => ev.push(e === "chaser" ? `chaser${d.value}` : e);
+    for (let i = 0; i < 40 * 60 && !ev.includes(`chaser${g.wave.chasers!.count}`); i++) g.update(TICK, idle);
+    const ch = g.ents.filter((e) => e.mode === 4);
+    ok(ch.length === g.wave.chasers!.count && ch.every((e) => e.z === CHASER_Z), `${ch.length} chasers sit behind the ship`);
+    // Their shots come from behind and hit a ship that holds still.
+    for (let i = 0; i < 40 * 4 && g.shields === 6; i++) g.update(TICK, idle);
+    ok(g.shields < 6, `a chaser's shot hits from behind (shields ${g.shields})`);
+    const rear = inner(g).mk("fireball", g.ship.x, g.ship.y, 0.4, { r: 0.55, mode: 1, vz: -26 });
+    rear.pz = 1.1;
+    ok(g.onCourse(rear), "a shot from behind counts as on course");
+    for (let i = 0; i < 40 * (CHASER_DWELL + 1) && !ev.includes("chaser0"); i++) g.update(TICK, idle);
+    ok(ev.includes("chaser0") && !g.ents.some((e) => e.mode === 4), "they break off after CHASER_DWELL");
+    const r = new Game(n, { stage: "trench" });
+    r.ents = [];
+    r.update(TICK, { ...idle, roll: 1 });
+    const f = inner(r).mk("fireball", r.ship.x, r.ship.y, 0.4, { r: 0.55, mode: 1, vz: -26 });
+    f.pz = 1.1;
+    r.update(TICK, idle);
+    ok(r.shields === 6, "a roll lets a chaser's shot pass through");
+}
+
+section("22. Trench boost: BOOST x the speed while held, and a speed bonus with the port hit");
+{
+    const g = new Game(2, { stage: "trench" });
+    g.update(TICK, idle);
+    const base = g.speed;
+    g.update(TICK, { ...idle, boost: true });
+    ok(Math.abs(g.speed - base * BOOST) < 1e-9 && g.boosting, `boosted ${g.speed.toFixed(1)} vs ${base.toFixed(1)}`);
+    for (let i = 0; i < 40 * 2 - 1; i++) g.update(TICK, { ...idle, boost: true });
+    const pts: number[] = [];
+    g.onEvent = (e, d) => void (e === "speed" && pts.push(d.value ?? 0));
+    inner(g).portHit(g.ents.find((e) => e.kind === "port"));
+    ok(pts[0] === Math.round((2 * BOOST_POINTS) / 50) * 50, `two seconds boosted pays ${pts[0]}`);
+    const s = new Game(2, { stage: "space" });
+    s.update(TICK, { ...idle, boost: true });
+    ok(!s.boosting, "no boost outside the trench");
+}
+
+section("23. Formations: pincers and columns from FIRST_FORMATIONS; downing one whole pays a bonus");
+{
+    const pats = new Set<string>();
+    for (let n = 0; n < 120; n++)
+        for (const gr of waveFor(n).groups) {
+            if (gr.pattern === "pincer" || gr.pattern === "column") {
+                pats.add(gr.pattern);
+                ok(n + 1 >= FIRST_FORMATIONS && gr.count >= 3, `wave ${n + 1}: ${gr.pattern} of ${gr.count}`);
+            }
+        }
+    ok(pats.size === 2, `both new patterns appear (${[...pats].join(",")})`);
+    const g = new Game(5);
+    g.ents = [];
+    inner(g).spawnGroup({ t: 0, kind: "tie", count: 4, x: 0, y: 4, pattern: "pincer" });
+    const xs = g.ents.map((e) => Math.sign(e.x));
+    ok(xs.filter((s) => s < 0).length === 2 && xs.filter((s) => s > 0).length === 2, `a pincer comes from both sides (${xs.join(",")})`);
+    const ev: [string, number][] = [];
+    g.onEvent = (e, d) => void ev.push([e, d.value ?? 0]);
+    for (const e of [...g.ents]) inner(g).damage(e, 1);
+    const fm = ev.filter(([e]) => e === "formation");
+    ok(fm.length === 1 && fm[0][1] >= POINTS.formation * 4, `a whole formation pays (${fm[0]?.[1]})`);
+    ok(g.stats.formations === 1, "and is counted for the medals");
+    inner(g).spawnGroup({ t: 0, kind: "tie", count: FORMATION_MIN, x: 0, y: 4, pattern: "line" });
+    const left = g.ents.filter((e) => !e.dead);
+    left[0].dead = true; // one gets away
+    ev.length = 0;
+    for (const e of left.slice(1)) inner(g).damage(e, 1);
+    ok(!ev.some(([e]) => e === "formation"), "no bonus when one gets away");
+}
+
+section("24. Medals from a wave's stats");
+{
+    const base: WaveStats = { shots: 0, hits: 0, kills: 0, near: 0, bestCombo: 1, shieldsLost: 1, start: 0, formations: 0, force: false, hunterKill: -1 };
+    ok(medalsFor(base).length === 0, "nothing for an ordinary wave");
+    ok(medalsFor({ ...base, shieldsLost: 0 }).includes("untouched"), "untouched: no shield lost");
+    ok(medalsFor({ ...base, shots: MARKSMAN_SHOTS, hits: MARKSMAN_SHOTS }).includes("marksman"), "marksman: a high hit rate");
+    ok(!medalsFor({ ...base, shots: 4, hits: 4 }).includes("marksman"), "but not on a handful of shots");
+    ok(medalsFor({ ...base, hunterKill: ACE_SECONDS - 1 }).includes("ace") && !medalsFor({ ...base, hunterKill: ACE_SECONDS + 1 }).includes("ace"), "ace: the hunter, fast");
+    ok(medalsFor({ ...base, force: true }).includes("force") && medalsFor({ ...base, formations: 2 }).includes("leader"), "the Force and flight leader");
+    save.medals = {};
+    addMedals(["ace", "ace", "force"]);
+    ok(save.medals.ace === 2 && save.medals.force === 1, "medals are counted in the save");
+    const g = new Game(0, { stage: "trench" });
+    inner(g).portHit(g.ents.find((e) => e.kind === "port"));
+    ok(g.stats.force, "a Force port hit is recorded in the stats");
+}
+
+section("25. Trench practice: hits cost nothing, and the same trench comes round again");
+{
+    const g = new Game(3, { stage: "trench", practice: true });
+    const ev: string[] = [];
+    g.onEvent = (e) => ev.push(e);
+    const f = inner(g).mk("fireball", g.ship.x, g.ship.y, -0.4, { r: 0.55, vz: 30 });
+    f.pz = -2;
+    g.update(TICK, idle);
+    ok(ev.includes("hit") && g.shields === 6, "a hit flashes but costs no shield");
+    inner(g).portHit(g.ents.find((e) => e.kind === "port"));
+    for (let i = 0; i < 40 * 12 && g.stage !== "trench"; i++) g.update(TICK, idle);
+    ok(g.n === 3 && g.stage === "trench", `the same wave's trench again (wave ${g.n + 1}, ${g.stage})`);
+}
+
+section("26. The daily ghost: a recorded track plays back, and a restarted wave cuts it");
+{
+    const rec = new Recorder();
+    for (let t = 0; t < 3; t += TICK) rec.push(0, t, Math.sin(t) * 8, 4 + Math.cos(t) * 3);
+    const tr = decodeGhost(rec.track(20261204));
+    const at = { x: 0, y: 0 };
+    ok(ghostAt(tr, 0, 1.23, at) && Math.abs(at.x - Math.sin(1.23) * 8) < 0.1 && Math.abs(at.y - (4 + Math.cos(1.23) * 3)) < 0.05, `the ghost follows the path (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`);
+    ok(!ghostAt(tr, 0, 5, at) && !ghostAt(tr, 1, 0, at), "and ends where the track does");
+    rec.push(0, 1, 0, 1); // the wave restarted
+    const cut = decodeGhost(rec.track(1));
+    ok(cut[0].length === (Math.floor(1 / GHOST_STEP) + 1) * 2, `a restart cuts the track back (${cut[0].length / 2} samples)`);
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

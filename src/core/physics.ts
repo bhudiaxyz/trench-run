@@ -17,6 +17,7 @@
  *   - BOUNDS: the flight box per stage; trench is narrow, space and surface are wide.
  *   - Roll: ROLL_SECONDS of fast sideways flight (ROLL_SPEED x top speed), then ROLL_CD before the
  *     next; core/game.ts lets fireballs pass through a rolling ship (obstacles still hit).
+ *   - BOOST: the trench's speed while Input.boost is held (the validator assumes it).
  *
  * Highlights
  *   - Pure: no DOM, no three.js, so it runs headless under Node.
@@ -36,6 +37,8 @@ export interface Input {
     torpedo: boolean;
     /** -1 or 1: start an evasive roll that way (ignored while one runs or cools down). */
     roll?: number;
+    /** Held: the trench runs at BOOST (core/game.ts pays a speed bonus at the port). */
+    boost?: boolean;
 }
 
 export interface Ship {
@@ -64,6 +67,8 @@ const ACCEL = 9;
 export const ROLL_SECONDS = 0.42;
 export const ROLL_CD = 1.4;
 export const ROLL_SPEED = 1.7;
+/** The trench boost: the world rushes this much faster. world/waves.ts proves every trench at this speed. */
+export const BOOST = 1.25;
 
 /** Flight box: ±x across, y0..y1 in height. The trench is narrow; space and the surface are wide. */
 export const BOUNDS = {

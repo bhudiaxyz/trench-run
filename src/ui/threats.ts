@@ -3,7 +3,8 @@
  *
  * Purpose
  *   Picks out the dangers a busy dogfight hides: a red bracket on each fireball on course to hit the
- *   ship, a red one on the hunter, and edge chevrons for fighters (and those fireballs) off screen.
+ *   ship, a red one on the hunter, edge chevrons for fighters (and those fireballs) off screen, and
+ *   red chevrons on the bottom edge for trench chasers behind you (blinking as one is about to fire).
  *
  * Operations
  *   - drawThreats(game, project): one frame; project is View.project (world to canvas pixels).
@@ -16,10 +17,14 @@
  *
  * See also: core/game.ts (onCourse), render/view.ts (project), ui/hud.ts; CONTRIBUTING.md "17. UI, menus and progress".
  */
-import { isAttacking, type Game } from "../core/game";
+import { isAttacking, isEnemy, type Game } from "../core/game";
 import type { Projector, ScreenPoint } from "../render/view";
 
-type Mark = "fire" | "hunter" | "edge" | "edge-fire" | "";
+type Mark = "fire" | "hunter" | "edge" | "edge-fire" | "rear" | "rear-hot" | "";
+/** Chaser chevrons sit this far (CSS px) above the bottom, clear of the score bar and torpedo prompt. */
+const REAR_LIFT = 140;
+/** A chaser this close to firing (seconds) blinks its marker. */
+const HOT = 0.5;
 
 const MAX_MARKS = 12;
 /** Chevrons sit this far (CSS px) inside the screen's edge. */
@@ -65,6 +70,12 @@ export function drawThreats(g: Game, project: Projector) {
             cy = h / 2;
         for (const e of g.ents) {
             if (n >= MAX_MARKS) break;
+            if (e.mode === 4 && isEnemy(e.kind) && !e.dead) {
+                // A chaser (behind the camera): its x on the ship's plane, on the bottom edge, pointing down.
+                project(e.x, g.ship.y, 0, pt);
+                place(n++, e.cool < HOT ? "rear-hot" : "rear", Math.max(EDGE, Math.min(w - EDGE, pt.x)), Math.min(h * 0.8, h - REAR_LIFT), Math.PI / 2);
+                continue;
+            }
             const fighter = isAttacking(e);
             const fire = g.onCourse(e);
             if (!fighter && !fire) continue;

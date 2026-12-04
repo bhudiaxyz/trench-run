@@ -6,12 +6,13 @@
  *   score) and show the best score, and remembers the few options the pause / options screens set.
  *
  * Operations
- *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, name, scores, daily }, merged
+ *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, name, scores, daily, medals }, merged
  *     over defaults so new fields never break an old save.
  *   - record(score, n): raises best and reached; writes only when something changed.
  *   - markHelpSeen(): first-run How to play is shown once.
  *   - setOption(key, value): changes one option and writes.
  *   - recordDaily(day, score): today's best daily-challenge score (a new day starts from zero).
+ *   - addMedals(ids): counts the medals a wave earned (core/medals.ts).
  *   - localQualifies(score) / addLocalScore(name, score, level): this device's High scores table
  *     (the top LOCAL_MAX runs; the online Hall of Fame is store/remote.ts).
  *
@@ -21,6 +22,7 @@
  *
  * See also: main.ts (menu, game over); CONTRIBUTING.md "17. UI, menus and progress".
  */
+import type { MedalId } from "../core/medals";
 import type { ScoreRow } from "./remote";
 
 const KEY = "tr-save";
@@ -43,6 +45,8 @@ export interface Save {
     scores: ScoreRow[];
     /** The daily challenge: its day (world/waves.ts dailySalt) and this device's best that day. */
     daily: { day: number; best: number };
+    /** How many times each medal (core/medals.ts) has been earned. */
+    medals: Partial<Record<MedalId, number>>;
 }
 
 /** How many runs the local High scores table keeps. */
@@ -63,11 +67,13 @@ function load(): Save {
         name: "",
         scores: [],
         daily: { day: 0, best: 0 },
+        medals: {},
     };
     try {
         const s: Save = { ...base, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
         if (!Array.isArray(s.scores)) s.scores = [];
         if (typeof s.daily?.day !== "number" || typeof s.daily.best !== "number") s.daily = base.daily;
+        if (!s.medals || typeof s.medals !== "object" || Array.isArray(s.medals)) s.medals = {};
         return s;
     } catch {
         return base;
@@ -95,6 +101,13 @@ export function recordDaily(day: number, score: number) {
     save.daily = { day, best: save.daily.day === day ? Math.max(save.daily.best, score) : score };
     write();
     return true;
+}
+
+/** Counts the medals a wave earned. */
+export function addMedals(ids: MedalId[]) {
+    if (!ids.length) return;
+    for (const id of ids) save.medals[id] = (save.medals[id] ?? 0) + 1;
+    write();
 }
 
 export function markHelpSeen() {

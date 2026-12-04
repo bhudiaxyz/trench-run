@@ -23,12 +23,12 @@
  *               awards the wave bonus, and the next wave starts when the pause ends.
  *
  * Operations
- *   - new Game(n, { demo?, god?, stage?, assist? }): wave n (0-based). demo is the title-screen attract mode
+ *   - new Game(n, { demo?, god?, stage?, assist?, touch?, salt?, practice? }): wave n (0-based). demo is the title-screen attract mode
  *     (no scoring side effects, never dies); god never loses shields (tests); stage starts mid-wave.
  *   - update(dt, input): accumulates real time (capped) into fixed 40 Hz ticks.
  *   - onEvent(e, data): one-way information the view needs: shots, kills, hits, stage changes.
  *   - Read-only state for the view: ents, ship, stage, stageT, shields, score, entryZ, scroll, alpha,
- *     heat, overheated, stats.
+ *     heat, overheated, stats, boosting.
  *   - onCourse(e): a fireball that will cross the ship's plane where the ship is now (threat markers).
  *   - isEnemy(kind) / isAttacking(e): the four fighter kinds; a live fighter still closing or attacking.
  *
@@ -53,6 +53,15 @@
  *     stats     Per-wave counts (WaveStats: shots, hits, kills, close calls, best combo, shields
  *               lost, the score at the start), shown by ui/results.ts in the wave-complete pause.
  *     salt      0 for the campaign; the daily challenge's salt reseeds every wave (world/waves.ts).
+ *     boost     Holding boost in the trench runs it at BOOST (core/physics.ts); each second boosted
+ *               pays BOOST_POINTS with the port hit (the "speed" event).
+ *     chasers   From FIRST_CHASERS fighters drop in behind the ship partway down the trench (Ent.mode
+ *               4, CHASER_Z behind the camera, so the view doesn't draw them) and fire forward for
+ *               CHASER_DWELL, then break off. They can't be shot; roll or jink.
+ *     formation Each group of FORMATION_MIN or more fighters is a formation; downing all of it pays
+ *               POINTS.formation a fighter (the "formation" event).
+ *     practice  Trench practice (GameOpts.practice): hits flash but cost no shield, and each port hit
+ *               flies the same wave's trench again.
  *
  * Highlights
  *   - World units: the ship's plane is z = 0 and the world rushes toward it along +z; things spawn at
@@ -63,7 +72,7 @@
  */
 import { progress } from "./difficulty";
 import { sectorFor, type Sector } from "./palette";
-import { BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
+import { BOOST, BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
 import { BAR_H, LOCK_ALIGN, PORT_TOL, TRENCH_HALF, waveFor, type EnemyKind, type Wave } from "../world/waves";
 import { clamp, rng } from "./math";
 
@@ -110,7 +119,10 @@ export type GameEvent =
     | "overheat"
     | "roll"
     | "clean"
-    | "hunter";
+    | "hunter"
+    | "chaser"
+    | "formation"
+    | "speed";
 
 export interface EventData {
     x: number;
@@ -158,6 +170,8 @@ export interface Ent {
     hits: number;
     /** A hunter: the dogfight's lone fast TIE (see the header). */
     hunter: boolean;
+    /** The formation (spawn group) a fighter flies in, or 0. */
+    group: number;
 }
 
 /** One wave's numbers, for the wave-complete card. */
@@ -171,6 +185,11 @@ export interface WaveStats {
     shieldsLost: number;
     /** The run's score when the wave began. */
     start: number;
+    /** Formations downed whole, the Force bonus taken, and the seconds from the hunter's arrival to
+     *  its kill (-1: not killed). core/medals.ts reads these. */
+    formations: number;
+    force: boolean;
+    hunterKill: number;
 }
 
 export interface GameOpts {
@@ -183,6 +202,8 @@ export interface GameOpts {
     touch?: boolean;
     /** Wave seed salt: 0 the campaign, dailySalt() the daily challenge. */
     salt?: number;
+    /** Trench practice: no shield is ever lost, and each port hit repeats the wave's trench. */
+    practice?: boolean;
 }
 
 export const MAX_SHIELDS = 6;
@@ -233,7 +254,19 @@ export const POINTS = {
     /** A trench run without losing a shield. */
     clean: 5000,
     hunter: 4000,
+    /** A formation downed whole, per fighter in it. */
+    formation: 750,
 };
+/** Each second the trench is boosted (core/physics.ts BOOST) scores this with the port hit. */
+export const BOOST_POINTS = 600;
+/** Groups of at least this many fighters are formations. */
+export const FORMATION_MIN = 3;
+/** Trench chasers: how far behind the ship they sit (behind the camera; inside the cull line at 14),
+ *  how long they stay, their shot speed and the seconds between each one's shots. */
+export const CHASER_Z = 13;
+export const CHASER_DWELL = 9;
+const CHASER_SHOT = 26;
+const CHASER_FIRE = 1.7;
 /** Laser heat: per volley (times HEAT_ASSIST with aim assist on), cooling per second, and where
  *  overheated guns come back. Holding fire without assist overheats in about three seconds. */
 export const HEAT_SHOT = 0.12;
@@ -340,6 +373,9 @@ export class Game {
     overheated = false;
     stats: WaveStats = newStats(0);
     readonly salt: number;
+    readonly practice: boolean;
+    /** The trench boost is on this tick (Input.boost in the trench stage). */
+    boosting = false;
     onEvent: (e: GameEvent, d: EventData) => void = () => {};
 
     private acc = 0;
@@ -359,6 +395,13 @@ export class Game {
     private hunterSpawned = false;
     /** No shield lost in this trench attempt (POINTS.clean). */
     private clean = true;
+    /** Seconds boosted in this trench attempt (BOOST_POINTS). */
+    private boostT = 0;
+    private chasersSpawned = false;
+    private hunterAt = 0;
+    /** Formations by group id: fighters in it, and how many have been shot down. */
+    private flights = new Map<number, { n: number; killed: number }>();
+    private nextGroup = 1;
 
     constructor(n = 0, opts: GameOpts = {}) {
         this.demo = !!opts.demo;
@@ -366,6 +409,7 @@ export class Game {
         this.assist = opts.assist ?? 0;
         this.touch = !!opts.touch;
         this.salt = opts.salt ?? 0;
+        this.practice = !!opts.practice;
         this.load(n, opts.stage ?? "space");
     }
 
@@ -379,6 +423,7 @@ export class Game {
         this.heat = 0;
         this.overheated = false;
         this.hunterSpawned = false;
+        this.flights.clear();
         this.ents = [];
         this.time = 0;
         this.scroll = 0;
@@ -446,6 +491,7 @@ export class Game {
             dead: false,
             hits: 0,
             hunter: false,
+            group: 0,
             ...o,
         };
         this.ents.push(e);
@@ -473,6 +519,8 @@ export class Game {
         this.entryZ = -entry;
         this.force = true;
         this.clean = true;
+        this.boostT = 0;
+        this.chasersSpawned = false;
         this.lock = false;
         const T = this.wave.trench;
         for (const it of T.items) {
@@ -487,6 +535,8 @@ export class Game {
 
     private spawnGroup(g: Wave["groups"][number]) {
         const spec = SPEC[g.kind];
+        const group = g.count >= FORMATION_MIN ? this.nextGroup++ : 0;
+        if (group) this.flights.set(group, { n: g.count, killed: 0 });
         for (let i = 0; i < g.count; i++) {
             const k = i - (g.count - 1) / 2;
             let ox = 0,
@@ -495,11 +545,16 @@ export class Game {
             if (g.pattern === "line") ox = k * 3;
             else if (g.pattern === "vee") ((ox = k * 2.8), (oz = Math.abs(k) * 5));
             else if (g.pattern === "stack") oy = k * 2;
+            else if (g.pattern === "pincer") ox = k * 2.6;
+            else if (g.pattern === "column") ((ox = k * 0.6), (oz = i * 9));
             else ((ox = (this.r() - 0.5) * 7), (oy = (this.r() - 0.5) * 3.5), (oz = this.r() * 8));
             const ax = clamp(g.x + ox, -8, 8),
                 ay = clamp(g.y + oy, 1.4, 6.8);
-            const side = this.r() < 0.5 ? -1 : 1;
-            this.mk(g.kind, clamp(ax + side * 7, -11, 11), clamp(ay + (this.r() - 0.5) * 6, 0.5, 8), SPAWN_Z - oz, {
+            const coin = this.r() < 0.5 ? -1 : 1;
+            // A pincer comes in from both sides at once, each half from its own side and wide.
+            const pincer = g.pattern === "pincer";
+            const side = pincer ? (k < 0 ? -1 : 1) : coin;
+            this.mk(g.kind, clamp(ax + side * (pincer ? 11 : 7), -11, 11), clamp(ay + (this.r() - 0.5) * 6, 0.5, 8), SPAWN_Z - oz, {
                 hp: spec.hp + (this.wave.mod === "aces" ? 1 : 0),
                 r: spec.r,
                 ax,
@@ -508,6 +563,7 @@ export class Game {
                 cool: 1 + this.r() * this.wave.d.fireEvery,
                 dwell: spec.dwell * (0.8 + this.r() * 0.5),
                 mode: 0,
+                group,
             });
         }
     }
@@ -559,6 +615,8 @@ export class Game {
         // A downed power node slows the trench; the validator's route only gets easier with more time.
         const d = this.wave.d;
         const trenchSpeed = d.trenchSpeed * (this.nodeDown ? NODE_SLOW : 1);
+        this.boosting = !!input.boost && this.stage === "trench";
+        if (this.boosting) this.boostT += TICK;
         this.speed =
             this.stage === "space"
                 ? 34
@@ -567,7 +625,7 @@ export class Game {
                   : this.stage === "surface"
                     ? d.surfaceSpeed
                     : this.stage === "trench" || this.stage === "boom"
-                      ? trenchSpeed
+                      ? trenchSpeed * (this.boosting ? BOOST : 1)
                       : this.stage === "miss"
                         ? trenchSpeed * 0.5
                         : 0;
@@ -700,6 +758,7 @@ export class Game {
                     dwell: HUNTER_DWELL,
                     hunter: true,
                 });
+                this.hunterAt = this.stageT;
                 this.emit("hunter", H.x, H.y, SPAWN_Z);
             }
             if (this.stageT >= W.d.spaceSeconds) {
@@ -717,6 +776,23 @@ export class Game {
                 this.setStage("trench");
             }
         } else if (this.stage === "trench") {
+            const C = W.chasers;
+            if (C && !this.chasersSpawned && this.entryZ >= C.at) {
+                this.chasersSpawned = true;
+                for (let i = 0; i < C.count; i++) {
+                    const k = i - (C.count - 1) / 2;
+                    this.mk("tie", this.ship.x + k * 3, clamp(this.ship.y + 1.5, 1.5, 6.5), CHASER_Z, {
+                        hp: 1,
+                        r: SPEC.tie.r,
+                        mode: 4,
+                        ax: k * 3,
+                        ph: this.r() * 6.28,
+                        cool: 1.2 + i * 0.6,
+                        dwell: CHASER_DWELL,
+                    });
+                }
+                this.emit("chaser", this.ship.x, this.ship.y, CHASER_Z, { value: C.count });
+            }
             const p = this.port;
             if (p && !p.dead && p.z >= -1) this.missed("flew past");
         } else if (this.stage === "miss") {
@@ -731,7 +807,10 @@ export class Game {
                 this.addScore(POINTS.wave);
                 this.emit("clear", this.ship.x, this.ship.y, 0, { value: POINTS.wave });
             }
-            if (this.stageT >= BOOM_SECONDS + BOOM_HOLD) this.load(this.n + 1, "space");
+            if (this.stageT >= BOOM_SECONDS + BOOM_HOLD) {
+                if (this.practice) this.load(this.n, "trench");
+                else this.load(this.n + 1, "space");
+            }
         }
     }
 
@@ -762,6 +841,10 @@ export class Game {
         this.combo = 1;
         this.stats.shieldsLost++;
         this.clean = false;
+        if (this.practice) {
+            this.emit("hit", s.x, s.y, 0, { value: this.shields });
+            return;
+        }
         if (this.shields > 0) {
             this.shields--;
             this.emit("hit", s.x, s.y, 0, { value: this.shields });
@@ -806,6 +889,14 @@ export class Game {
                 continue;
             }
             if (e.kind === "fireball") {
+                // A chaser's shot (mode 1) flies forward on its own; it neither homes nor rides the world.
+                if (e.mode === 1) {
+                    e.x += e.vx * TICK;
+                    e.y += e.vy * TICK;
+                    e.z += e.vz * TICK;
+                    if (e.z < -60) e.dead = true;
+                    continue;
+                }
                 if (this.wave.d.homing > 0) {
                     // Steer a little toward the ship's plane position.
                     const s = this.ship;
@@ -836,6 +927,10 @@ export class Game {
         for (const e of this.ents) {
             if (e.dead) continue;
             if (isEnemy(e.kind)) {
+                if (e.mode === 4) {
+                    if (this.chase(e, live < MAX_FIREBALLS)) live++;
+                    continue;
+                }
                 const spec = SPEC[e.kind];
                 const speed =
                     d.tieSpeed * (e.kind === "interceptor" ? 1.3 : e.kind === "bomber" ? 0.75 : 1) * (e.hunter ? HUNTER_SPEED : 1);
@@ -927,6 +1022,28 @@ export class Game {
                 if (e.z > -70) e.x += clamp(s.x - e.x, -1, 1) * 1.6 * TICK;
             }
         }
+    }
+
+    /** A trench chaser: it shadows the ship from behind, fires forward, and breaks off after its dwell.
+     *  Returns whether it fired. */
+    private chase(e: Ent, canFire: boolean) {
+        const s = this.ship;
+        const k = Math.min(1, TICK * 1.6);
+        e.x += (clamp(s.x + e.ax + Math.sin(e.t * 1.3 + e.ph) * 1.2, -4, 4) - e.x) * k;
+        e.y += (clamp(s.y + 1.2 + Math.cos(e.t * 1.1 + e.ph) * 0.8, 1.2, 7) - e.y) * k;
+        if ((e.dwell -= TICK) <= 0) {
+            e.dead = true;
+            if (!this.ents.some((o) => o.mode === 4 && !o.dead && isEnemy(o.kind)))
+                this.emit("chaser", s.x, s.y, CHASER_Z, { value: 0 });
+            return false;
+        }
+        if ((e.cool -= TICK) > 0 || !canFire) return false;
+        e.cool = CHASER_FIRE * (0.8 + this.r() * 0.4);
+        // Aimed where the ship is now, so moving dodges it.
+        const t = e.z / CHASER_SHOT;
+        this.mk("fireball", e.x, e.y - 0.2, e.z - 1, { r: 0.55, hp: 1, mode: 1, vz: -CHASER_SHOT, vx: (s.x - e.x) / t, vy: (s.y - e.y) / t });
+        this.emit("fireball", e.x, e.y, e.z);
+        return true;
     }
 
     private aimFireball(x: number, y: number, z: number, speed: number) {
@@ -1080,8 +1197,16 @@ export class Game {
             this.nodeDown = true;
             this.banner = "POWER NODE DOWN";
         }
+        if (e.hunter) this.stats.hunterKill = this.stageT - this.hunterAt;
         this.stats.kills++;
         this.emit("kill", e.x, e.y + y, e.z, { kind: e.kind, value: pts });
+        const f = e.group ? this.flights.get(e.group) : undefined;
+        if (f && ++f.killed === f.n) {
+            const v = POINTS.formation * f.n * this.combo;
+            this.addScore(v);
+            this.stats.formations++;
+            this.emit("formation", e.x, e.y, e.z, { value: v });
+        }
     }
 
     /** A shield cell: a shield back (to MAX_SHIELDS), or points if the shields are already full. */
@@ -1112,12 +1237,18 @@ export class Game {
         this.emit("port", p.x, p.y, p.z, { value: POINTS.port });
         this.addScore(POINTS.port);
         if (this.force) {
+            this.stats.force = true;
             this.addScore(POINTS.force);
             this.emit("force", this.ship.x, this.ship.y, 0, { value: POINTS.force });
         }
         if (this.clean) {
             this.addScore(POINTS.clean);
             this.emit("clean", this.ship.x, this.ship.y, 0, { value: POINTS.clean });
+        }
+        const fast = Math.round((this.boostT * BOOST_POINTS) / 50) * 50;
+        if (fast > 0) {
+            this.addScore(fast);
+            this.emit("speed", this.ship.x, this.ship.y, 0, { value: fast });
         }
         // A bonus shield, to a maximum of six.
         if (this.shields < MAX_SHIELDS) {
@@ -1133,8 +1264,8 @@ export class Game {
      *  where the ship is now. */
     onCourse(e: Ent): boolean {
         if (e.kind !== "fireball" || e.dead) return false;
-        const vz = e.vz + this.rideSpeed() * FIREBALL_RIDE;
-        const t = vz > 0 ? -e.z / vz : -1;
+        const vz = e.vz + (e.mode === 1 ? 0 : this.rideSpeed() * FIREBALL_RIDE);
+        const t = vz !== 0 ? -e.z / vz : -1; // either way: from ahead (z < 0) or, a chaser's shot, from behind
         if (t < 0 || t > THREAT_SECONDS) return false;
         const s = this.ship;
         return Math.hypot(e.x + e.vx * t - s.x, e.y + e.vy * t - s.y) < SHIP_R + e.r + THREAT_MARGIN;
@@ -1149,4 +1280,15 @@ export class Game {
     static readonly TRENCH_HALF = TRENCH_HALF;
 }
 
-const newStats = (start: number): WaveStats => ({ shots: 0, hits: 0, kills: 0, near: 0, bestCombo: 1, shieldsLost: 0, start });
+const newStats = (start: number): WaveStats => ({
+    shots: 0,
+    hits: 0,
+    kills: 0,
+    near: 0,
+    bestCombo: 1,
+    shieldsLost: 0,
+    start,
+    formations: 0,
+    force: false,
+    hunterKill: -1,
+});

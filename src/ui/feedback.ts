@@ -12,11 +12,12 @@
  *
  * Highlights
  *   - Messages share one status line; the finale's cheer has its own (ui/hud.ts), and same-tick bonuses
- *     (Force, clean run) float above the ship instead, so neither replaces the other.
+ *     (Force, clean run, speed) float above the ship instead, so neither replaces the other.
  *
  * See also: ui/hud.ts, ui/results.ts, main.ts (onEvent); CONTRIBUTING.md "17. UI, menus and progress".
  */
 import { MAX_SHIELDS, type EventData, type Game, type GameEvent, type Stage } from "../core/game";
+import { medalsFor } from "../core/medals";
 import { victoryLine } from "../core/names";
 import type { Projector } from "../render/view";
 import { cheer, flash, floater, message } from "./hud";
@@ -28,12 +29,14 @@ const STAGE_BANNER: Partial<Record<Stage, string>> = {
 };
 
 export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector) {
-    const at = (v: string, kind = "") => {
-        const p = project(d.x, d.y, d.z);
+    // dy lifts a second floater off one on the same spot (a formation bonus over its kill's score,
+    // the speed bonus over the clean run's).
+    const at = (v: string, kind = "", dy = 0) => {
+        const p = project(d.x, d.y + dy, d.z);
         if (p.visible) floater(p.x, p.y, v, kind);
     };
-    const atShip = (v: string, kind: string) => {
-        const p = project(g.ship.x, g.ship.y + 1.6, 0);
+    const atShip = (v: string, kind: string, dy = 0) => {
+        const p = project(g.ship.x, g.ship.y + 1.6 + dy, 0);
         if (p.visible) floater(p.x, p.y, v, kind);
     };
     if (e === "kill" && d.kind === "node") message("Power node down: trench slowed");
@@ -60,7 +63,7 @@ export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector
     } else if (e === "clean") {
         atShip(`Clean run +${d.value}`, "combo");
     } else if (e === "clear") {
-        showResults(g, d.value ?? 0);
+        showResults(g, d.value ?? 0, medalsFor(g.stats));
     } else if (e === "shield") {
         message(d.kind === "pickup" ? "Shield cell: +1 shield" : g.shields >= MAX_SHIELDS ? "Shields full" : "Bonus shield");
         if (d.kind === "pickup") navigator.vibrate?.(40);
@@ -74,6 +77,13 @@ export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector
         message("Guns overheated", 1200);
     } else if (e === "hunter") {
         message("A hunter: chase it down before it gets away", 2400);
+    } else if (e === "chaser") {
+        message(d.value ? "Fighters on your tail: jink or roll" : "The chasers broke off", 2200);
+        if (d.value) navigator.vibrate?.(30);
+    } else if (e === "formation") {
+        at(`Formation +${d.value}`, "combo", 1.6);
+    } else if (e === "speed") {
+        atShip(`Speed bonus +${d.value}`, "combo", 1.1);
     } else if (e === "stage") {
         const m = STAGE_BANNER[d.stage!];
         if (m) message(m, 1800);

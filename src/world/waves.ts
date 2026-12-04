@@ -6,7 +6,9 @@
  *   surface run's turrets and power node, the trench's obstacles and exhaust port, and the wave's
  *   modifier (from FIRST_MODIFIERS, seeded: ion storm, ace squadron or barrage, or none), on
  *   some waves (from FIRST_PICKUPS, PICKUP_CHANCE) a shield cell in the dogfight, and from
- *   FIRST_HUNTERS a hunter (a lone fast TIE) that joins the dogfight.
+ *   FIRST_HUNTERS a hunter (a lone fast TIE) that joins the dogfight; from FIRST_FORMATIONS some
+ *   groups fly as a pincer or a column, and from FIRST_CHASERS fighters drop in behind you partway
+ *   down the trench (each from its own random stream, so the rest of a wave is unchanged).
  *   Generation is seeded, so a wave is the same on every visit and machine (the technique of Mayhem Miner's cavern generator).
  *
  * Operations
@@ -14,7 +16,8 @@
  *     with a new seed until it passes (falling back to an obstacle-free trench, always valid).
  *     salt 0 is the standard campaign; the daily challenge uses dailySalt() (UTC yyyymmdd), so
  *     everyone flies the same new layouts that day at the usual difficulty.
- *   - validateTrench(items, port, speed, length): the solver's counterpart. It walks the blockers
+ *   - validateTrench(items, port, speed, length): the solver's counterpart (buildTrench passes the
+ *     boost speed, core/physics.ts BOOST). It walks the blockers
  *     in order, keeping the set of places the ship could be as rectangles, expanding them by how far
  *     the ship can fly before the next blocker and intersecting with that blocker's free space.
  *     If the set empties, no route exists. After the last blocker the ship must be able to line up
@@ -32,6 +35,8 @@
 import {
     difficulty,
     FIRST_BOMBERS,
+    FIRST_CHASERS,
+    FIRST_FORMATIONS,
     FIRST_HUNTERS,
     FIRST_GATES,
     FIRST_INTERCEPTORS,
@@ -44,11 +49,12 @@ import {
     type Difficulty,
 } from "../core/difficulty";
 import { approachMessage, waveName } from "../core/names";
-import { BOUNDS, SHIP_R } from "../core/physics";
+import { BOOST, BOUNDS, SHIP_R } from "../core/physics";
 import { rng } from "../core/math";
 
 export type EnemyKind = "tie" | "interceptor" | "bomber" | "vader";
-export type Pattern = "line" | "vee" | "swarm" | "stack";
+/** pincer: from both sides at once; column: one behind another, so they attack in turn. */
+export type Pattern = "line" | "vee" | "swarm" | "stack" | "pincer" | "column";
 
 export interface SpawnGroup {
     /** Seconds into the dogfight. */
@@ -103,6 +109,8 @@ export interface Wave {
     pickup: { t: number; x: number; y: number } | null;
     /** The dogfight's hunter (from FIRST_HUNTERS): when it arrives and its anchor. */
     hunter: { t: number; x: number; y: number } | null;
+    /** Trench chasers (from FIRST_CHASERS): how far into the trench they drop in behind, and how many. */
+    chasers: { at: number; count: number } | null;
 }
 
 /** Trench inner wall: the walls sit at ±TRENCH_HALF, the ship is held inside ±BOUNDS.trench.x. */
@@ -295,7 +303,8 @@ function buildTrench(n: number, d: Difficulty, seed: number): Wave["trench"] {
         }
         items.sort((a, b) => a.z - b.z);
         const port = { x: between(r, -2.2, 2.2), y: between(r, 1.3, 3.8) };
-        if (validateTrench(items, port, d.trenchSpeed, L)) return { items, port, length: L };
+        // Proved at the boost speed: a slower run only ever has more time (core/physics.ts BOOST).
+        if (validateTrench(items, port, d.trenchSpeed * BOOST, L)) return { items, port, length: L };
     }
     // Always valid: a clear trench with just the port.
     const r = rng(seed);
@@ -303,6 +312,9 @@ function buildTrench(n: number, d: Difficulty, seed: number): Wave["trench"] {
 }
 
 const memo = new Map<string, Wave>();
+
+/** The share of groups of three or more that fly as a pincer or a column (from FIRST_FORMATIONS). */
+const FORMATION_CHANCE = 0.4;
 
 /** A large prime: each salt (a day) moves every wave's seed far from the campaign's and the other days'. */
 const SALT_STEP = 15485863;
@@ -331,17 +343,29 @@ export function waveFor(n: number, salt = 0): Wave {
         n + 1 >= FIRST_HUNTERS
             ? { t: d.spaceSeconds * between(hr, 0.25, 0.6), x: between(hr, -5, 5), y: between(hr, 2.5, 5.5) }
             : null;
+    const cr = rng(seed + 131);
+    const chasers =
+        n + 1 >= FIRST_CHASERS
+            ? { at: d.trenchLength * between(cr, 0.3, 0.5), count: n + 1 >= FIRST_CHASERS + 9 ? 3 : 2 }
+            : null;
+    const groups = buildSpace(n, d, rng(seed), mod);
+    // Formations: some groups of three or more fighters attack as a pincer or a column (own stream).
+    const fr = rng(seed + 149);
+    if (n + 1 >= FIRST_FORMATIONS)
+        for (const g of groups)
+            if (g.count >= 3 && g.kind !== "vader" && fr() < FORMATION_CHANCE) g.pattern = fr() < 0.5 ? "pincer" : "column";
     w = {
         n,
         name: waveName(n),
         d,
-        groups: buildSpace(n, d, rng(seed), mod),
+        groups,
         surface: buildSurface(n, d, rng(seed + 31)),
         trench: buildTrench(n, d, seed + 77),
         message: approachMessage(n),
         mod,
         pickup,
         hunter,
+        chasers,
     };
     memo.set(key, w);
     return w;

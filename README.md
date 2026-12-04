@@ -41,15 +41,23 @@ A **barrel roll** throws you sideways and lets fireballs pass through you. From 
 joins each dogfight: a fast TIE that dodges your sights and gets away if you don't chase it. Fly a
 trench without losing a shield for a **clean run** bonus. After each wave a card shows your kills,
 hit rate, close calls, best combo and shields lost. Red markers pick out fireballs about to hit you.
-The **Daily challenge** gives everyone the same new layouts each day, with a best score for the day.
+The **Daily challenge** gives everyone the same new layouts each day, with a best score for the day,
+and you race a ghost of your best run that day.
+
+Hold **boost** in the trench to fly it faster for a speed bonus at the port. From wave 3 fighters may
+come at you as a **pincer** or a **column**: down a whole formation for a bonus. From wave 7
+**chasers** drop in behind you in the trench; watch the red markers and jink or roll. In the trench a
+**targeting computer** counts down the range to the port. Earn **medals** (Untouched, Marksman, Ace,
+The Force, Flight leader) wave by wave, and learn a hard trench in **Trench practice**, where hits
+cost nothing.
 
 ## Controls
 
 | | Fly | Fire | Torpedo | Other |
 | --- | --- | --- | --- | --- |
-| Keyboard | Arrows / WASD | Space (hold) | X, B or Shift | Double-tap ← → roll, Esc / P pause, C camera, M sound |
-| Gamepad | Left stick / d-pad | A, RT, RB | B, X, LT | LB roll, Start pause |
-| Touch | Analog stick | ● | ◎ | Flick the stick twice to roll, ❚❚ pause |
+| Keyboard | Arrows / WASD | Space (hold) | X, B or Shift | Double-tap ← → roll, E (hold) boost, Esc / P pause, C camera, M sound |
+| Gamepad | Left stick / d-pad | A, RT, RB | B, X, LT | LB roll, Y boost, Start pause |
+| Touch | Analog stick | ● | ◎ | Flick the stick twice to roll, » (hold) boost, ❚❚ pause |
 
 ## What is in it
 
@@ -67,7 +75,9 @@ The **Daily challenge** gives everyone the same new layouts each day, with a bes
   lights that strobe red as the port nears, and smoke from a ship low on shields; short, punchy voxel
 explosions, laser sparks that fly back at you, damaged fighters that smoke and burn, a voxel shield
 shell when you're hit, engines that flare as you steer, trench lights that streak as you speed up,
-and a finale camera that drifts back to take in the explosion.
+and a finale camera that drifts back to take in the explosion; shots that light up the trench walls,
+hull chunks that bounce down the trench, the station's horizon curving away as you dive, and a
+hyperspace jump into each new wave.
 - **Space-opera look.** Hollow gold title capitals, wide-tracked menus and a HUD like a targeting readout.
 - **Phone first.** A controls strip or gutters keep thumbs off the action; the field of view widens on
   tall screens; a quality governor keeps frame rates smooth.
