@@ -742,18 +742,36 @@ body.playing #boot {
         opacity: 0.45;
     }
 }
+/*
+ * The main menu: two columns (one on a phone held upright, which scrolls if it must; media queries
+ * below), so it stays four rows tall and narrow, and it sits at the foot of the screen with the
+ * title at the top, so more of the attract mode shows around it. Every button is the same size
+ * (equal columns, equal rows).
+ */
 .ls-menu {
+    --cols: 1;
     display: none;
+    grid-template-columns: repeat(var(--cols), minmax(0, 270px));
+    grid-auto-rows: 1fr;
+    justify-content: center;
+    gap: 10px 14px;
+    margin: 18px auto;
+}
+#boot.ready .ls-frame {
+    box-sizing: border-box;
+    min-height: 100%;
+    max-width: none;
+    width: 100%;
+    display: flex;
     flex-direction: column;
-    gap: 10px;
-    align-items: center;
-    margin: 18px 0;
+}
+#boot.ready .ls-best {
+    margin-top: auto;
 }
 #boot.ready .ls-menu {
-    display: flex;
+    display: grid;
 }
 .menu-btn {
-    min-width: 270px;
     min-height: 44px;
     padding: 10px 18px;
     border-radius: 0;
@@ -795,20 +813,27 @@ body.playing #boot {
 #boot.ready .ls-controls {
     display: block;
 }
-@media (max-height: 520px) {
-    .ls-emblem,
+/* Short screens drop the splash decoration first, so the menu and the view behind it keep the room. */
+@media (max-height: 700px) {
+    .ls-emblem {
+        display: none;
+    }
+}
+@media (max-height: 600px) {
     .ls-rule,
     .ls-sub {
         display: none;
     }
+    .ls-frame {
+        padding: 12px 24px;
+    }
     .ls-menu {
-        flex-flow: row wrap;
-        justify-content: center;
-        max-width: 600px;
         margin: 10px auto;
     }
-    .menu-btn {
-        min-width: 240px;
+}
+@media (min-width: 560px) {
+    .ls-menu {
+        --cols: 2;
     }
 }
 
