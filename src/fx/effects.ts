@@ -9,9 +9,10 @@
  * Operations
  *   - blast(x, y, z, colour, scale): a dramatic explosion: a core burst of hot cubes, a spray of
  *     tumbling debris in the ship's colour, a shockwave ring, and a flash of light.
- *   - fighterBlast(x, y, z, colour, scale): a fighter's death, voxel and particle mixed: the cube
- *     blast, pixel sparks, wing panels tumbling off as flat slabs, a wider white shockwave and two
- *     smaller secondary pops a beat later.
+ *   - fighterBlast(x, y, z, colour, scale): a craft's death (Imperial fighters, the player's ship),
+ *     voxel and particle mixed and over in under a second: a white-hot core that collapses in a
+ *     tenth of a second, flak streaks, the cube blast, pixel sparks, wing panels tumbling off as flat
+ *     slabs, a wider white shockwave and two smaller secondary pops a beat later.
  *   - burst(x, y, z, n, speed): additive pixel sparks (square points) that cool white -> amber -> red.
  *   - sparks(x, y, z, colour, n): a small spray (laser hits, spent fireballs, hull sparks).
  *   - trail(x, y, z, colour): one engine-trail cube; call it every frame or two.
@@ -63,6 +64,8 @@ interface Particle {
     grav: number;
     /** Height relative to width and depth (flat slabs: wing panels). */
     flat: number;
+    /** 0: a tumbling cube. > 0: a streak along its velocity, length size + speed * stretch. */
+    stretch: number;
 }
 
 interface Ring {
@@ -129,7 +132,7 @@ export class Effects {
             scene.add(m);
         }
         for (let i = 0; i < DEBRIS; i++)
-            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3, flat: 1 });
+            this.parts.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, rx: 0, ry: 0, spin: 0, drag: 0, grav: 3, flat: 1, stretch: 0 });
         this.flash = new THREE.PointLight(0xffb070, 0, 60, 1.6);
         scene.add(this.flash);
     }
@@ -138,7 +141,7 @@ export class Effects {
         // Reuse the oldest slot (a ring buffer): a pool full of live cubes just recycles.
         const i = this.cursor++ % DEBRIS;
         const p = this.parts[i];
-        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3, flat: 1 }, o);
+        Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, life: 1, max: 1, size: 0.2, rx: Math.random() * 6, ry: Math.random() * 6, spin: rnd(-8, 8), drag: 1.5, grav: 3, flat: 1, stretch: 0 }, o);
         this.debris.setColorAt(i, colour);
         if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
         p.life = p.max;
@@ -197,32 +200,54 @@ export class Effects {
     }
 
     /**
-     * A fighter's death, voxel and particle mixed: the cube blast, a spray of pixel sparks, its wing
-     * panels tumbling off as flat slabs, a second, wider shockwave, and two smaller secondary pops a
-     * beat later as the fuel cells go.
+     * A fighter's death, voxel and particle mixed, all of it gone in under a second: a white-hot core
+     * that collapses in a tenth of a second, a starburst of flak streaks, the cube blast, a spray of
+     * pixel sparks, its wing panels tumbling off as flat slabs, a second, wider shockwave, and two
+     * smaller secondary pops a beat later as the fuel cells go.
      */
     fighterBlast(x: number, y: number, z: number, colour: number, scale = 1) {
+        // The core: big cubes that shrink to nothing fast, so the kill reads even without bloom.
+        this.emit(x, y, z, hdr(0xffffff, 4.5), { max: 0.1, size: 1.8 * scale, spin: rnd(-3, 3) });
+        this.emit(x, y, z, hdr(0xffc060, 3.4), { max: 0.16, size: 1.2 * scale, spin: rnd(-3, 3) });
         this.blast(x, y, z, colour, scale * 1.15);
         this.burst(x, y, z, Math.round(90 * scale), 16 * scale);
+        const streak = hdr(0xffe0a0, 3.2);
+        const glow = hdr(colour, 3);
+        for (let i = 0, n = Math.round(16 * scale); i < n; i++) {
+            const a = rnd(0, Math.PI * 2),
+                b = rnd(-1, 1),
+                sp = rnd(18, 32) * scale,
+                h = Math.sqrt(1 - b * b);
+            this.emit(x, y, z, i % 3 ? streak : glow, {
+                vx: Math.cos(a) * h * sp,
+                vy: b * sp,
+                vz: Math.sin(a) * h * sp,
+                max: rnd(0.16, 0.32),
+                size: rnd(0.08, 0.14) * scale,
+                drag: 4,
+                grav: 0,
+                stretch: 0.045,
+            });
+        }
         const hull = hdr(0x9aa2ad, 1.7);
         for (let i = 0; i < 2 + Math.round(scale); i++) {
             const a = rnd(0, Math.PI * 2);
             this.emit(x, y, z, hull, {
-                vx: Math.cos(a) * rnd(5, 9),
+                vx: Math.cos(a) * rnd(6, 11),
                 vy: rnd(-2, 4),
                 vz: Math.sin(a) * rnd(3, 7),
-                max: rnd(1.1, 1.6),
+                max: rnd(0.6, 0.9),
                 size: rnd(0.7, 1.0) * scale,
                 flat: 0.14,
-                spin: rnd(-4, 4),
+                spin: rnd(-6, 6),
                 drag: 0.5,
                 grav: 2,
             });
         }
-        this.flashPower = Math.max(this.flashPower, 26 * scale);
+        this.flashPower = Math.max(this.flashPower, 34 * scale);
         for (const [t, k] of [
-            [0.13, 0.55],
-            [0.27, 0.4],
+            [0.08, 0.55],
+            [0.18, 0.4],
         ]) {
             const ox = rnd(-1.2, 1.2) * scale,
                 oy = rnd(-0.8, 0.8) * scale;
@@ -324,9 +349,15 @@ export class Effects {
             p.z += p.vz * dt;
             const f = Math.max(0, p.life / p.max);
             d.position.set(p.x, p.y, p.z);
-            d.rotation.set(p.rx + p.spin * (1 - f), p.ry + p.spin * 0.7 * (1 - f), 0);
             const s = Math.max(0.001, p.size * (0.25 + 0.75 * f));
-            d.scale.set(s, s * p.flat, s);
+            if (p.stretch > 0) {
+                // Object3D.lookAt points +z along the velocity; the streak shortens as drag slows it.
+                d.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+                d.scale.set(s, s, s + Math.hypot(p.vx, p.vy, p.vz) * p.stretch);
+            } else {
+                d.rotation.set(p.rx + p.spin * (1 - f), p.ry + p.spin * 0.7 * (1 - f), 0);
+                d.scale.set(s, s * p.flat, s);
+            }
             d.updateMatrix();
             this.debris.setMatrixAt(i, d.matrix);
         }

@@ -68,6 +68,9 @@ import type { TierSettings } from "./tier";
 import { blend, disposeObject, hdr, idlePose, instanced, type Character, type PoseState } from "./voxel";
 
 const BLOOM_STRENGTH = 0.85;
+/** A craft's death briefly lifts the bloom by up to this, decaying at PUNCH_DECAY per second. */
+const PUNCH_MAX = 0.6;
+const PUNCH_DECAY = 9;
 const FOV = 58;
 const SHIP_SCALE = 0.8;
 const MAX_SHOTS = 64;
@@ -186,6 +189,8 @@ export class View {
     private pitch = 0;
     private open = 1;
     private shake = 0;
+    /** Extra bloom strength from a recent explosion. */
+    private punch = 0;
     private trailFlip = 0;
     private lastStage = "";
     private boomClock = 0;
@@ -462,6 +467,7 @@ export class View {
             const fighter = k === "tie" || k === "interceptor" || k === "bomber" || k === "vader";
             (fighter ? fx.fighterBlast : fx.blast).call(fx, d.x, d.y, d.z, BLAST_COLOR[k] ?? COLORS.fireball, BLAST_SCALE[k] ?? 1);
             this.shake = Math.max(this.shake, 0.12 + (BLAST_SCALE[k] ?? 1) * 0.08);
+            if (fighter) this.punch = Math.min(PUNCH_MAX, this.punch + 0.2 * (BLAST_SCALE[k] ?? 1));
         } else if (e === "spark") fx.sparks(d.x, d.y, d.z + 1, COLORS.gold, 6);
         else if (e === "hit") {
             this.shake = 0.7;
@@ -479,9 +485,11 @@ export class View {
             fx.blast(d.x, d.y, d.z, COLORS.warn, 1.6);
             this.shake = 0.9;
         } else if (e === "die") {
-            fx.blast(game.ship.x, game.ship.y, 0, COLORS.engine, 2.6);
+            // Smaller than its 2.6 plain blast: the ship sits right in front of the camera.
+            fx.fighterBlast(game.ship.x, game.ship.y, 0, COLORS.engine, 1.3);
             fx.ring(game.ship.x, game.ship.y, 0, 0xffffff, 4);
             this.shake = 1.2;
+            this.punch = PUNCH_MAX * 0.5;
             this.shipVisible = false;
         } else if (e === "force") fx.ring(game.ship.x, game.ship.y, 0, COLORS.gold, 5);
     }
@@ -591,6 +599,8 @@ export class View {
         // ---- Effects, camera, render
         this.effects.update(dt);
         this.shake = Math.max(0, this.shake - dt * 2.2);
+        this.punch *= Math.exp(-dt * PUNCH_DECAY);
+        if (this.bloom) this.bloom.strength = BLOOM_STRENGTH + this.punch;
         this.moveCamera(sx, sy, dt);
         if (!this.lost) this.composer.render();
     }

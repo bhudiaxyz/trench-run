@@ -297,7 +297,7 @@ burst with thrust-force's layered explosion:
   hot camera-facing bubble, a polar ring at right angles to the equator, and a late, faint, huge one;
 - two follow-up detonations in the debris field as the reactor fragments go, each a faceted
   fireball with its own ring and a camera jolt: an amber one off to one side (e 0.95, about 5.8 s
-  in) and a larger white-blue last gasp (e 1.25, about 7.4 s), both done before the next wave.
+  in) and a larger white-blue last gasp near the centre (e 1.25, about 7.4 s), both done before the next wave.
 
 The hull returns to full brightness as it blows. Hidden parts are shown during `View.warmup()` so
 their shaders compile before play.
@@ -321,11 +321,13 @@ are tinted in plating patterns: 2x2 plates of alternating tone, darker seam rows
 
 ## 15. Effects
 
-`fx/effects.ts`: a fighter's death (`fighterBlast`) mixes voxels and particles: the cube blast, a
+`fx/effects.ts`: a craft's death (`fighterBlast`: the Imperial fighters and the player's ship) is
+punchy but brief, voxels and particles mixed: a white-hot core that collapses in a tenth of a
+second, a starburst of flak streaks (debris cubes stretched along their velocity), the cube blast, a
 spray of additive pixel sparks (a 900-point pool of square points, cooling white, amber, red), wing
 panels tumbling off as flat slabs, a wider white shockwave and two smaller secondary pops a beat
-later. The view clears every effect as the surface run and the trench begin, so nothing can carry
-over from the stage before (all would have faded anyway: the longest lives about 1.6 s). One
+later; the view lifts the bloom briefly (`PUNCH_MAX`). The view clears every effect as the surface run and the trench begin, so nothing can carry
+over from the stage before (all would have faded anyway: the longest lives about 1.5 s). One
 instanced cube pool (640) for debris, sparks, scorches and smoke, one for shockwave rings, and a single
 point light kept at zero intensity until a blast, so lights never change the shader programs. The Death
 Star's finale has its own layered effect (section 13).

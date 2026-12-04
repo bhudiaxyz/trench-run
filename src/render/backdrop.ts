@@ -521,11 +521,11 @@ export class DeathStar {
         this.group.add(this.streak);
 
         // Two follow-up detonations before the next wave: an amber one off to one side, then a larger
-        // white-blue last gasp (e 0.95 and 1.25: about 5.8 s and 7.4 s into the finale).
+        // white-blue last gasp close to the centre (e 0.95 and 1.25: about 5.8 s and 7.4 s into the finale).
         const popSpecs: [number, [number, number, number], number, number, [number, number, number]][] = [
             [0.95, [0.45, 0.22, 0.3], 0.5, 0.5, [3.0, 1.6, 0.5]],
             // Ends at e 1.7, inside the timeline's 1.75 clamp: nothing may freeze part-way at the end.
-            [1.25, [-0.35, -0.28, 0.25], 0.7, 0.45, [2.4, 2.4, 3.0]],
+            [1.25, [-0.08, -0.06, 0.25], 0.7, 0.45, [2.4, 2.4, 3.0]],
         ];
         for (const [at, [px, py, pz], size, life, c] of popSpecs) {
             const ball = new THREE.Mesh(this.core.geometry, additive());
