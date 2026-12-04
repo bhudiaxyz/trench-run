@@ -20,6 +20,8 @@
  *
  * See also: core/game.ts, world/waves.ts, render/view.ts; CONTRIBUTING.md "5. Flight".
  */
+import { clamp } from "./math";
+
 export const TICK = 1 / 40;
 
 export interface Input {
@@ -62,7 +64,6 @@ export function newShip(): Ship {
     return { x: 0, y: HOME_Y, px: 0, py: HOME_Y, vx: 0, vy: 0, invuln: 0, fireCd: 0, torpCd: 0, gun: 0 };
 }
 
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 /** Touch play: a thumb on a small stick can't feather like a key or a pad, so the ship answers
  *  faster (ACCEL_TOUCH) and flies a little quicker (TOUCH_SPEED). The validator assumes 72% of the
  *  keyboard top speed, so the faster profile never makes a trench harder to prove. */

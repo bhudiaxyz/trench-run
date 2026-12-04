@@ -12,9 +12,7 @@
  *     splash's targeting gauge, names the stage, and yields two frames so it paints even on slow devices.
  *   - showMenu() / startRun(n): switch between the splash menu and a run. Continue starts at the deepest
  *     wave reached; Wave select lists every one reached so far.
- *   - highScores() / hallOfFame() / offerScore(g): two top-ten tables: High scores on this device
- *     (core/save.ts) and the online Hall of Fame (db/scores.ts, schema trench_run; a note when the
- *     build has no Supabase settings). At game over one name prompt signs whichever the score makes.
+ *   - Main menu High scores / Hall of fame, and the game-over name prompt: ui/scores.ts.
  *   - onEvent(e, d): Game events -> sfx, effects, floating scores, HUD messages, progress saves, game over.
  *   - frame(): rAF loop: update the run (unless paused) or the attract game (flown by the autopilot),
  *     drive the HUD, the music (per stage, tempo from low shields), the engine hum and the collision
@@ -34,14 +32,14 @@
  *   - window.__game exposes the live Game read-only for browser smoke tests; window.__running is
  *     false while the loop idles.
  *
- * See also: core/game.ts, render/view.ts, ui/menu.ts, ui/hud.ts, player/input.ts, fx/audio.ts;
+ * See also: core/game.ts, render/view.ts, ui/menu.ts, ui/hud.ts, ui/scores.ts, player/input.ts, fx/audio.ts;
  * CONTRIBUTING.md "3. Architecture" and "17. UI, menus and progress".
  */
 import "./styles.css";
 import { autopilot } from "./core/bot";
-import { BOOM_HOLD, Game, type GameEvent, type EventData, type Stage } from "./core/game";
+import { BOOM_HOLD, Game, MAX_SHIELDS, type GameEvent, type EventData, type Stage } from "./core/game";
 import { applyUiColors } from "./core/palette";
-import { addLocalScore, localQualifies, markHelpSeen, record, save, setOption } from "./core/save";
+import { markHelpSeen, record, save, setOption } from "./core/save";
 import {
     isMuted,
     setEngine,
@@ -57,13 +55,12 @@ import { clearInput, HELP, isTouch, pollPads, readInput, setPadHandler, setupInp
 import { animatePreviews } from "./render/preview";
 import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
 import { View } from "./render/view";
-import { NAME_MAX, scoreboard, type ScoreRow } from "./db/scores";
-import { cheer, drawHud, flash, floater, message } from "./ui/hud";
+import { cheer, drawHud, flash, floater, message, scoreText } from "./ui/hud";
+import { hallOfFame, highScores, offerScore } from "./ui/scores";
 import { victoryLine } from "./core/names";
 import { MODIFIER_NAME } from "./world/waves";
 import {
     closeSheet,
-    esc,
     hideIntro,
     howToBody,
     menuBack,
@@ -207,7 +204,7 @@ function showMenu() {
     setMusic("menu");
     setEngine(0);
     $("#boot").classList.add("ready");
-    $(".ls-best").textContent = save.best ? `Best ${String(save.best).padStart(7, "0")}` : "";
+    $(".ls-best").textContent = save.best ? `Best ${scoreText(save.best)}` : "";
     renderMainMenu([
         ...(save.reached > 0
             ? [{ label: "Continue", hint: `Wave ${save.reached + 1}`, action: () => startRun(save.reached) }]
@@ -228,111 +225,6 @@ function waveSelect() {
         body: waveSelectBody(save.reached, (n) => (closeSheet(), startRun(n))),
         actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
     });
-}
-
-/** The online Hall of Fame: schema trench_run on the shared games project. */
-const board = scoreboard("trench_run");
-
-/** "Dec-2026" (UTC, like played_at): kept hidden in the board's markup for debugging, not shown. */
-const monthYear = (iso: string) => {
-    const d = new Date(iso);
-    return `${d.toLocaleString("en", { month: "short", timeZone: "UTC" })}-${d.getUTCFullYear()}`;
-};
-
-function scoresBody(rows: ScoreRow[], mine?: ScoreRow, empty = "No scores yet. Be the first on the board.") {
-    if (!rows.length) return `<p class="cr-note">${empty}</p>`;
-    const li = (r: ScoreRow) =>
-        `<li${r === mine ? ` class="mine"` : ""}><span>${esc(r.username)}</span><em>${esc(r.level_reached ?? "")}</em><b>${r.score}</b><time datetime="${esc(r.played_at)}" hidden>${monthYear(r.played_at)}</time></li>`;
-    return `<ol class="scores">${rows.map(li).join("")}</ol>`;
-}
-
-/** A scores sheet; `then` runs on Back (the game-over dialog gets its focus back). */
-function scoresSheet(title: string, body: string, then?: () => void) {
-    const back = () => (closeSheet(), then?.());
-    showSheet({ title, body, actions: [{ label: "Back", primary: true, kbd: "Esc", action: back }], onBack: back });
-}
-
-/** This device's High scores (save.scores); `mine` is highlighted. */
-function highScores(then?: () => void, mine?: ScoreRow) {
-    const note = save.best
-        ? `<p class="cr-note">On this device. Your best is ${save.best}.</p>`
-        : `<p class="cr-note">On this device.</p>`;
-    scoresSheet("High scores", note + scoresBody(save.scores, mine, "No scores yet. Finish a run to set one."), then);
-}
-
-/** The online Hall of Fame (board); the row matching `mine` is highlighted. */
-async function hallOfFame(then?: () => void, mine?: { username: string; score: number }) {
-    const open = (body: string) => scoresSheet("Hall of fame", body, then);
-    if (!board.enabled) return open(`<p class="cr-note">The Hall of Fame isn't available in this version.</p>`);
-    open(`<p class="cr-note">Loading&hellip;</p>`);
-    try {
-        const rows = await board.top();
-        const hit = mine && rows.find((r) => r.username === mine.username && r.score === mine.score);
-        if (sheetOpen()) open(scoresBody(rows, hit));
-    } catch (err) {
-        console.warn(err);
-        if (sheetOpen()) open(`<p class="cr-note">The Hall of Fame can't be reached right now.</p>`);
-    }
-}
-
-/**
- * At game over: if the score makes this device's High scores or the online Hall of Fame, one
- * name prompt signs both it qualifies for, then shows the best table it made. Skipping still
- * keeps the run on this device (under the last name used).
- */
-async function offerScore(g: Game) {
-    const local = localQualifies(g.score);
-    let fame = false;
-    if (board.enabled)
-        try {
-            fame = board.qualifies(g.score, await board.top());
-        } catch (err) {
-            console.warn(err);
-        }
-    if (game !== g || (!local && !fame) || sheetOpen()) return;
-    const level = `Wave ${g.n + 1} - ${g.wave.name}`;
-    const refocus = () => showPause("over");
-    const form = document.createElement("form");
-    form.className = "name-form";
-    const made =
-        fame && local ? "your High scores and the Hall of Fame" : fame ? "the Hall of Fame" : "your High scores";
-    form.innerHTML = `<p class="cr-note">Score ${g.score} makes ${made}. Sign it, pilot.</p>
-<label for="hs-name">Call sign</label>
-<input id="hs-name" name="name" maxlength="${NAME_MAX}" autocomplete="nickname" spellcheck="false" required />`;
-    const input = form.querySelector("input")!;
-    input.value = save.name;
-    const send = async () => {
-        const name = input.value.trim().slice(0, NAME_MAX);
-        if (!name) return input.focus();
-        setOption("name", name);
-        const row = local ? addLocalScore(name, g.score, level) : undefined;
-        if (fame)
-            try {
-                await board.submit(name, g.score, level);
-            } catch (err) {
-                console.warn(err);
-            }
-        if (!sheetOpen()) return;
-        if (fame) hallOfFame(refocus, { username: name, score: g.score });
-        else highScores(refocus, row);
-    };
-    const skip = () => {
-        if (local) addLocalScore(save.name || "Pilot", g.score, level);
-        closeSheet();
-        refocus();
-    };
-    form.addEventListener("submit", (e) => (e.preventDefault(), send()));
-    showSheet({
-        title: "New high score",
-        body: form,
-        actions: [
-            { label: "Submit", kbd: "Enter", primary: true, action: send },
-            { label: "Skip", kbd: "Esc", action: skip },
-        ],
-        onBack: skip,
-    });
-    input.focus({ preventScroll: true });
-    input.select();
 }
 
 function howTo(then?: () => void) {
@@ -443,7 +335,7 @@ function onEvent(e: GameEvent, d: EventData) {
         message(`You used the Force +${d.value}`, 2800);
     } else if (e === "clear") message(`Wave ${g.n + 1} complete +${d.value}`, BOOM_HOLD * 1000);
     else if (e === "shield") {
-        message(d.kind === "pickup" ? "Shield cell: +1 shield" : g.shields >= 6 ? "Shields full" : "Bonus shield");
+        message(d.kind === "pickup" ? "Shield cell: +1 shield" : g.shields >= MAX_SHIELDS ? "Shields full" : "Bonus shield");
         if (d.kind === "pickup") navigator.vibrate?.(40);
     } else if (e === "miss") {
         message(d.value ? "You flew past the port" : "Torpedo hit the wall");
@@ -460,7 +352,7 @@ function onEvent(e: GameEvent, d: EventData) {
     if (e === "over") {
         record(g.score, g.n);
         showPause("over");
-        offerScore(g);
+        offerScore(g.score, `Wave ${g.n + 1} - ${g.wave.name}`, () => game === g, () => showPause("over"));
     }
 }
 

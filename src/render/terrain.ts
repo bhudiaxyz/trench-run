@@ -33,7 +33,7 @@
 import * as THREE from "three";
 import { COLORS, type Sector } from "../core/palette";
 import { TRENCH_HALF } from "../world/waves";
-import { hash, hdr } from "./voxel";
+import { hash, hdr, instanced } from "./voxel";
 
 const CELL = 2;
 /** The trench walls' height (four 2.4 tiers): the surface plating sits this far above the trench floor. */
@@ -41,12 +41,6 @@ export const TRENCH_DEPTH = 9.6;
 /** The rim: surface cells this close to the centre line are the slot the trench is cut into (the walls
  *  run 6..9 from the centre). */
 export const TRENCH_SLOT = TRENCH_HALF + 3.5;
-
-function instanced(geom: THREE.BufferGeometry, mat: THREE.Material, n: number) {
-    const m = new THREE.InstancedMesh(geom, mat, n);
-    m.frustumCulled = false;
-    return m;
-}
 
 // ---- Surface ----------------------------------------------------------------------------------------
 

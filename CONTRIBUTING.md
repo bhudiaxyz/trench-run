@@ -44,16 +44,16 @@ core/    pure rules, no DOM, no three.js (runs headless under Node)
   names.ts       wave names, approach messages
   bot.ts         autopilot: the title-screen attract mode and the tests' pilot
   save.ts        localStorage progress and options
-  random.ts, noise3.ts   seeded RNG, Perlin fBm
+  random.ts, noise3.ts   seeded RNG, Perlin fBm; math.ts clamp, lerp, smooth
 world/waves.ts   procedural generation and the trench validator
 render/          three.js (reads the Game, never writes it)
   view.ts        scene orchestration, cameras, pooling, effects hookup
-  voxel.ts       the voxel mesher and rig helpers; models.ts the roster
+  voxel.ts       the voxel mesher, rig helpers, instanced() and cubesMesh(); models.ts the roster
   backdrop.ts    sky shader, planet, Death Star, voxel text, dust
   terrain.ts     surface and trench; preview.ts How-to turntables; tier.ts quality
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
 player/input.ts  keyboard, touch stick and buttons, gamepads
-ui/              hud.ts, menu.ts
+ui/              hud.ts, menu.ts, scores.ts (High scores, Hall of Fame, the name prompt)
 db/scores.ts     online high scores over Supabase's REST API (game-agnostic; db/high_scores.sql)
 main.ts          composition root
 ```
@@ -356,7 +356,7 @@ camera, sound). Pause, game over, a wave title card. Progress (best score, deepe
 online table; `localQualifies()` / `addLocalScore()` in `core/save.ts`, checked in `scripts/check.ts`).
 The Hall of Fame is everyone's top ten, online. A game over that makes either asks once for a call
 sign (remembered in `tr-save` as `name`) and signs every table it made, then shows the Hall of Fame if
-it made that, else High scores; Skip still keeps the run on this device, under the last name used.
+it made that, else High scores (`ui/scores.ts`); Skip still keeps the run on this device, under the last name used.
 The Hall of Fame needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` at build time; without them
 it says it isn't available, nothing is sent, and High scores works as before. Same layout as
 bedrock-dash. `src/db/scores.ts` is

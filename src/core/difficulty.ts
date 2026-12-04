@@ -17,6 +17,8 @@
  *
  * See also: world/waves.ts (uses every knob), core/game.ts; CONTRIBUTING.md "7. Procedural waves".
  */
+import { lerp } from "./math";
+
 export const BAND = 5;
 export const MAX_DIFFICULTY_AT = 50;
 export const BAND_NAMES = [
@@ -75,8 +77,6 @@ export interface Difficulty {
     wallguns: number;
     mines: number;
 }
-
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export function progress(n: number) {
     const m = Math.min(n, MAX_DIFFICULTY_AT);

@@ -36,10 +36,11 @@
  * See also: core/palette.ts, render/view.ts; CONTRIBUTING.md "13. Backdrop".
  */
 import * as THREE from "three";
+import { smooth } from "../core/math";
 import { Noise3 } from "../core/noise3";
 import { COLORS, type Sector } from "../core/palette";
 import { rng } from "../core/random";
-import { hash, hdr } from "./voxel";
+import { cubesMesh, dotTexture, hash, hdr, instanced, type Cube } from "./voxel";
 
 /** Nebula and Milky Way brightness, in linear light (stars are not dimmed). ACES's toe darkens low
  *  values steeply, so 0.083 shows at about 33% of the on-screen brightness 0.35 gave. */
@@ -68,6 +69,9 @@ const GAL_K = 0.04;
 const GAL_LIGHT = 0.8;
 /** The speed streaks' opacity: 0.186 shows them at about 52% of the on-screen brightness 0.7 gave. */
 const DUST_OPACITY = 0.186;
+/** Streaks spawn at DUST_FAR (beyond the fog) and recycle once past the camera at DUST_NEAR. */
+const DUST_FAR = -230;
+const DUST_NEAR = 18;
 
 // ---- Sky --------------------------------------------------------------------------------------------
 
@@ -206,32 +210,6 @@ export class SpaceSky {
         this.mesh.geometry.dispose();
         this.mat.dispose();
     }
-}
-
-// ---- Instanced cube sets ------------------------------------------------------------------------------
-
-export interface Cube {
-    x: number;
-    y: number;
-    z: number;
-    c: THREE.Color;
-}
-
-function cubesMesh(cubes: Cube[], size: number, transparent = false): THREE.InstancedMesh {
-    const mat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent, fog: false });
-    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(size, size, size), mat, Math.max(1, cubes.length));
-    const d = new THREE.Object3D();
-    cubes.forEach((c, i) => {
-        d.position.set(c.x * size, c.y * size, c.z * size);
-        d.updateMatrix();
-        m.setMatrixAt(i, d.matrix);
-        m.setColorAt(i, c.c);
-    });
-    m.count = cubes.length;
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    m.frustumCulled = false;
-    return m;
 }
 
 const SUN = new THREE.Vector3(-0.5, 0.55, 0.7).normalize();
@@ -408,28 +386,9 @@ function ember(t: number, out: THREE.Color) {
     return out.copy(EMBER[EMBER.length - 1][1]);
 }
 
-/** A soft round sprite for the spark particles (alpha mask; colour comes from vertices). */
-function dotTexture() {
-    const c = document.createElement("canvas");
-    c.width = c.height = 32;
-    const g = c.getContext("2d")!;
-    const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-    grad.addColorStop(0, "rgba(255,255,255,1)");
-    grad.addColorStop(0.4, "rgba(255,255,255,0.6)");
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 32, 32);
-    return new THREE.CanvasTexture(c);
-}
-
 const SPARKS = 1400;
 /** Light beams bursting out of the core. */
 const BEAMS = 20;
-const smooth = (a: number, b: number, x: number) => {
-    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-    return t * t * (3 - 2 * t);
-};
-
 /**
  * The Death Star, and its end. explode(e) is stateless in e (0 whole .. ~1.7 gone), so the finale
  * scrubs cleanly and nothing allocates per frame. It layers, after thrust-force's ship explosions:
@@ -546,8 +505,7 @@ export class DeathStar {
         // Light beams: long thin voxel shafts out of the core, mostly across the face we see.
         const beamMat = additive();
         beamMat.color.setRGB(2.6, 2.2, 1.5);
-        this.beams = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), beamMat, BEAMS);
-        this.beams.frustumCulled = false;
+        this.beams = instanced(new THREE.BoxGeometry(1, 1, 1), beamMat, BEAMS);
         this.beams.visible = false;
         for (let i = 0; i < BEAMS; i++) {
             const a = r() * Math.PI * 2;
@@ -900,7 +858,7 @@ export class DustField {
         const side = r() < 0.5 ? -1 : 1;
         this.base[i * 3] = side * (4 + r() * 26);
         this.base[i * 3 + 1] = -4 + r() * 30;
-        this.base[i * 3 + 2] = anywhere ? -230 + r() * 250 : -230;
+        this.base[i * 3 + 2] = anywhere ? DUST_FAR + r() * (DUST_NEAR - DUST_FAR) : DUST_FAR;
     }
 
     /** speed: world units per second; dt: seconds. */
@@ -908,7 +866,7 @@ export class DustField {
         const len = Math.min(24, 0.4 + speed * 0.12);
         for (let i = 0; i < this.count; i++) {
             let z = this.base[i * 3 + 2] + speed * dt;
-            if (z > 18) {
+            if (z > DUST_NEAR) {
                 this.seed(i, false);
                 z = this.base[i * 3 + 2];
             } else this.base[i * 3 + 2] = z;

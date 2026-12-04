@@ -54,6 +54,7 @@ import { sectorFor, type Sector } from "./palette";
 import { BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
 import { rng } from "./random";
 import { BAR_H, LOCK_ALIGN, PORT_TOL, TRENCH_HALF, waveFor, type EnemyKind, type Wave } from "../world/waves";
+import { clamp } from "./math";
 
 export type Stage = "space" | "approach" | "surface" | "trench" | "miss" | "boom";
 export type Phase = "play" | "dead" | "over";
@@ -213,7 +214,6 @@ const SPEC: Record<EnemyKind, { hp: number; r: number; hold: number; fire: numbe
     vader: { hp: 4, r: 1.9, hold: -28, fire: 0.5, dwell: 9 },
 };
 
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const isEnemy = (k: EntKind): k is EnemyKind => k === "tie" || k === "interceptor" || k === "bomber" || k === "vader";
 const isObstacle = (k: EntKind) => k === "catwalk" || k === "gate" || k === "pillar";
 const isGround = (k: EntKind) => k === "tower" || k === "bunker" || k === "node";

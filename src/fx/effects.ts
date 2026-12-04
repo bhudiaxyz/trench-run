@@ -28,7 +28,7 @@
  * See also: render/view.ts (calls it from game events); CONTRIBUTING.md "15. Effects".
  */
 import * as THREE from "three";
-import { hdr } from "../render/voxel";
+import { hdr, instanced } from "../render/voxel";
 
 const DEBRIS = 640;
 const RINGS = 10;
@@ -118,10 +118,9 @@ export class Effects {
         this.points.frustumCulled = false;
         scene.add(this.points);
         const mat = () => new THREE.MeshBasicMaterial({ toneMapped: false });
-        this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(), DEBRIS);
-        this.ringMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(), RINGS * RING_CUBES);
+        this.debris = instanced(new THREE.BoxGeometry(1, 1, 1), mat(), DEBRIS);
+        this.ringMesh = instanced(new THREE.BoxGeometry(1, 1, 1), mat(), RINGS * RING_CUBES);
         for (const m of [this.debris, this.ringMesh]) {
-            m.frustumCulled = false;
             m.count = m === this.debris ? DEBRIS : RINGS * RING_CUBES;
             for (let i = 0; i < m.count; i++) {
                 m.setMatrixAt(i, this.zero);

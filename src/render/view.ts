@@ -46,6 +46,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, type Ent, type EntKind, type EventData, type Game, type GameEvent } from "../core/game";
+import { clamp, lerp, smooth } from "../core/math";
 import { COLORS, type Sector } from "../core/palette";
 import { SHIP_R } from "../core/physics";
 import { Effects } from "../fx/effects";
@@ -64,7 +65,7 @@ import {
 } from "./models";
 import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField } from "./terrain";
 import type { TierSettings } from "./tier";
-import { blend, hdr, idlePose, disposeObject, type Character, type PoseState } from "./voxel";
+import { blend, disposeObject, hdr, idlePose, instanced, type Character, type PoseState } from "./voxel";
 
 const BLOOM_STRENGTH = 0.85;
 const FOV = 58;
@@ -73,6 +74,8 @@ const MAX_SHOTS = 64;
 /** Fog range: full brightness nearer than FADE_NEAR, about a quarter at the spawn distance (~160). */
 const FADE_NEAR = 18;
 const FADE_FAR = 210;
+/** Entities further than this (beyond FADE_FAR, so unseen) get no model yet. */
+const MODEL_FAR = -230;
 /** Over the Death Star's surface and in its trench the fade is deeper: distant plating, walls and
  *  obstacles sit darker and brighten steadily as they close on the ship. */
 const DEEP_NEAR = 6;
@@ -128,10 +131,6 @@ const DS_RADIUS = 66;
 const PULL_DROP = 70;
 const PULL_CLIMB = 1.8;
 const PULL_DELAY = 0.7;
-const smooth = (a: number, b: number, x: number) => {
-    const t = clamp((x - a) / (b - a), 0, 1);
-    return t * t * (3 - 2 * t);
-};
 /** Ion storm waves: the fog closes in. */
 const ION_FAR = 115;
 const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -143,8 +142,6 @@ interface Live {
     glow?: THREE.MeshBasicMaterial[];
 }
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
 export class View {
     readonly renderer: THREE.WebGLRenderer;
@@ -275,18 +272,17 @@ export class View {
         this.scene.add(this.reticle, this.portMarker);
 
         // Instanced projectiles.
-        this.fireballs = new THREE.InstancedMesh(
+        this.fireballs = instanced(
             fireballGeometry(),
             new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
             MAX_SHOTS
         );
-        this.lasers = new THREE.InstancedMesh(
+        this.lasers = instanced(
             new THREE.BoxGeometry(0.11, 0.11, 2.8),
             new THREE.MeshBasicMaterial({ color: hdr(COLORS.laser, 3.2), toneMapped: false }),
             MAX_SHOTS
         );
         for (const m of [this.fireballs, this.lasers]) {
-            m.frustumCulled = false;
             m.count = 0;
             this.scene.add(m);
         }
@@ -653,7 +649,7 @@ export class View {
                 this.torpedo.rotation.z = this.t * 12;
                 continue;
             }
-            if (z < -230) continue; // far beyond the fog: not worth a model yet
+            if (z < MODEL_FAR) continue;
             let l = this.live.get(e.id);
             if (!l) this.live.set(e.id, (l = this.acquire(e, game)));
             seen.add(e.id);

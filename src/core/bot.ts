@@ -17,8 +17,8 @@
 import { BAR_H } from "../world/waves";
 import { blocks, NODE_H, TOWER_H, type Ent, type Game } from "./game";
 import type { Input } from "./physics";
+import { clamp } from "./math";
 
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
 export function autopilot(g: Game): Input {
     const s = g.ship;

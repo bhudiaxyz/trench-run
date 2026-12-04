@@ -15,6 +15,7 @@
  *   - cheer(text, ms): the large victory line when the Death Star goes ("Great shot, kid").
  *   - floater(x, y, text, cls): a rising score that fades, at a screen position.
  *   - flash(kind): a brief full-screen flash (red when hit, white at the finale, gold for bonuses).
+ *   - scoreText(n): a score zero-padded to SCORE_DIGITS, as the HUD shows it.
  *
  * Highlights
  *   - The shield pips blink when only one is left, and read "no shields" at zero: the next hit ends the run.
@@ -23,6 +24,10 @@
  * See also: main.ts, index.html (#hud), styles.css; CONTRIBUTING.md "17. UI, menus and progress".
  */
 import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Game, type Stage } from "../core/game";
+
+/** Scores are shown zero-padded to this many digits (HUD, the menu's best). */
+export const SCORE_DIGITS = 7;
+export const scoreText = (n: number) => String(n).padStart(SCORE_DIGITS, "0");
 
 const $ = (id: string) => document.getElementById(id)!;
 const last = new Map<string, string>();
@@ -69,8 +74,8 @@ export function drawHud(g: Game, best: number) {
     if (!pipsBuilt) buildPips();
     put("h-wave", `Wave ${g.n + 1} · ${g.wave.name}`);
     put("h-stage", `${STAGE_NAME[g.stage]} · ${g.sector.planet}`);
-    put("h-score", String(g.score).padStart(7, "0"));
-    put("h-best", String(Math.max(best, g.score)).padStart(7, "0"));
+    put("h-score", scoreText(g.score));
+    put("h-best", scoreText(Math.max(best, g.score)));
 
     // Stage progress, 0..1.
     let p = 0;

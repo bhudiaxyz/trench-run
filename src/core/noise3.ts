@@ -21,12 +21,13 @@
  * Usage
  *   Used by render/backdrop.ts for planet bands and Death Star hull variation:
  *     const noise = new Noise3(seed);  noise.fbm(wx * f, wy * f, wz * f, octaves, 2.0, 0.5);
- *   For cheap value noise (vegetation, shaders) see makeNoise2D/makeNoise3D in rng.ts.
  *
- * See also: core/random.ts, render/backdrop.ts; copied from the sibling voxel-planet project.
+ * See also: core/random.ts (its seeded rng shuffles the table), render/backdrop.ts; copied from the sibling voxel-planet project.
  */
+import { lerp } from "./math";
+import { rng } from "./random";
+
 const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export class Noise3 {
     permutation = new Uint8Array(512);
@@ -93,14 +94,4 @@ function grad(h: number, x: number, y: number, z: number) {
     const u = h < 8 ? x : y,
         v = h < 4 ? y : h === 12 || h === 14 ? x : z;
     return (h & 1 ? -u : u) + (h & 2 ? -v : v);
-}
-
-export function rng(seed: number) {
-    return () => {
-        seed |= 0;
-        seed = (seed + 0x6d2b79f5) | 0;
-        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
 }

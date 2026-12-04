@@ -15,6 +15,11 @@
  *     instanced things such as fireballs and torpedoes.
  *   - sphereBoxes / hexPanel / mirrorX: build boxes for round hulls, TIE wing panels and left-right pairs.
  *   - to, blend, shade, hdr: easing and colour helpers; disposeObject frees a model's GPU memory.
+ *   - instanced(geom, mat, n): an InstancedMesh that is never frustum-culled (instances spread
+ *     far beyond the base geometry's bounds), for every pooled effect and cube field.
+ *   - cubesMesh(cubes, size, transparent): a fixed set of coloured cubes (Cube) as one InstancedMesh,
+ *     for the planet, its ring, the Death Star and the voxel text; dotTexture(): a soft round sprite
+ *     for point particles.
  *
  * Highlights
  *   - One voxel is 1/8 unit. Ships face -z (the way the world rushes from), up is +y, +x is the right
@@ -223,4 +228,52 @@ export function hexPanel(x0: number, thick: number, H: number, c: number, edge: 
 export function mirrorX(boxes: Box[], sx: number): Box[] {
     if (sx > 0) return boxes;
     return boxes.map(([x, y, z, w, h, d, c, g]) => [-(x + w), y, z, w, h, d, c, g]);
+}
+
+// ---- Instanced cubes and sprites ----------------------------------------------------------------
+
+/** An InstancedMesh that is never frustum-culled: its instances spread far past the base geometry's bounds. */
+export function instanced(geom: THREE.BufferGeometry, mat: THREE.Material, n: number) {
+    const m = new THREE.InstancedMesh(geom, mat, n);
+    m.frustumCulled = false;
+    return m;
+}
+
+/** One cube of a fixed set: grid position (multiplied by the set's size) and colour. */
+export interface Cube {
+    x: number;
+    y: number;
+    z: number;
+    c: THREE.Color;
+}
+
+/** A fixed set of coloured cubes as one InstancedMesh (unlit, unfogged: backdrop pieces sit beyond the fog). */
+export function cubesMesh(cubes: Cube[], size: number, transparent = false): THREE.InstancedMesh {
+    const mat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent, fog: false });
+    const m = instanced(new THREE.BoxGeometry(size, size, size), mat, Math.max(1, cubes.length));
+    const d = new THREE.Object3D();
+    cubes.forEach((c, i) => {
+        d.position.set(c.x * size, c.y * size, c.z * size);
+        d.updateMatrix();
+        m.setMatrixAt(i, d.matrix);
+        m.setColorAt(i, c.c);
+    });
+    m.count = cubes.length;
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    return m;
+}
+
+/** A soft round sprite for point particles (an alpha mask; colour comes from the vertices). */
+export function dotTexture() {
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const g = c.getContext("2d")!;
+    const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.4, "rgba(255,255,255,0.6)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 32, 32);
+    return new THREE.CanvasTexture(c);
 }
