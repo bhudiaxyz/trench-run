@@ -26,9 +26,9 @@
  * See also: core/physics.ts (Input), main.ts (pause / menu keys), index.html (#touch); CONTRIBUTING.md "9. Input".
  */
 import nipplejs from "nipplejs";
+import { clamp } from "../core/math";
 import type { Input } from "../core/physics";
-
-export const isTouch = matchMedia("(pointer: coarse)").matches;
+import { isTouch } from "../device";
 
 type Dir = "left" | "right" | "up" | "down";
 type Btn = "fire" | "torpedo" | "boost";
@@ -167,7 +167,7 @@ function setupStick(zone: HTMLElement) {
             // Analog: the knob's direction scaled by how far it is pushed (force 0..1 at the rim). The dead
             // zone is radial and rescaled so speed rises from zero, and full speed comes at FULL, well short
             // of the rim: thumbs rarely hold a small stick at its edge.
-            const m = Math.max(0, Math.min(1, (e.data.force - DEAD) / (FULL - DEAD)));
+            const m = clamp((e.data.force - DEAD) / (FULL - DEAD), 0, 1);
             const { x, y } = e.data.vector;
             // A flick: the stick crossing FLICK to one side (twice quickly is a roll).
             if (Math.abs(x * m) >= FLICK && Math.abs(stickX) < FLICK) tap(Math.sign(x), performance.now());

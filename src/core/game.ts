@@ -73,7 +73,7 @@
 import { progress } from "./difficulty";
 import { sectorFor, type Sector } from "./palette";
 import { BOOST, BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
-import { BAR_H, LOCK_ALIGN, PORT_TOL, TRENCH_HALF, waveFor, type EnemyKind, type Wave } from "../world/waves";
+import { BAR_H, LOCK_ALIGN, PORT_TOL, waveFor, type EnemyKind, type Wave } from "../world/waves";
 import { clamp, rng } from "./math";
 
 export type Stage = "space" | "approach" | "surface" | "trench" | "miss" | "boom";
@@ -1275,9 +1275,6 @@ export class Game {
     private rideSpeed() {
         return this.stage === "space" || this.stage === "approach" ? 0 : this.speed;
     }
-
-    /** Where the trench wall's inner face is (for the view). */
-    static readonly TRENCH_HALF = TRENCH_HALF;
 }
 
 const newStats = (start: number): WaveStats => ({

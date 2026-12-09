@@ -57,6 +57,9 @@ export const TRENCH_DEPTH = 9.6;
 /** The rim: surface cells this close to the centre line are the slot the trench is cut into (the walls
  *  run 6..9 from the centre). */
 export const TRENCH_SLOT = TRENCH_HALF + 3.5;
+/** The furthest a wall panel juts in; WALL_FACE is the innermost face (ribs, edge lights, chunk bounces). */
+const WALL_JUT = 0.9;
+export const WALL_FACE = TRENCH_HALF - WALL_JUT;
 
 // ---- Surface ----------------------------------------------------------------------------------------
 
@@ -345,7 +348,7 @@ export class TrenchField {
             for (const side of [-1, 1])
                 for (let t = 0; t < this.tiers; t++) {
                     const k = hash(r % this.P, t, side + 5);
-                    const pro = k > 0.7 ? 0.9 : k > 0.35 ? 0.45 : 0; // how far this panel juts in
+                    const pro = k > 0.7 ? WALL_JUT : k > 0.35 ? 0.45 : 0; // how far this panel juts in
                     const depth = 3;
                     d.position.set(side * (TRENCH_HALF - pro + depth / 2), t * th + th / 2, z);
                     d.scale.set(depth, th - 0.08, CELL * 0.96);
@@ -374,7 +377,7 @@ export class TrenchField {
             // Rib frames: a vertical beam up each wall every sixth row.
             if (r % 6 === 0)
                 for (const side of [-1, 1])
-                    onFace(side, TRENCH_HALF - 0.9, 0.28, (this.tiers * th) / 2, z, this.tiers * th, 0.45, 0.45);
+                    onFace(side, WALL_FACE, 0.28, (this.tiers * th) / 2, z, this.tiers * th, 0.45, 0.45);
             // Floor tiles across the trench, and lights along its two edges.
             for (let c = 0; c < fcols; c++) {
                 const h = 0.06 + hash(c, r % this.P, 41) * 0.16;
@@ -387,7 +390,7 @@ export class TrenchField {
             }
             if (r % 2 === 0)
                 for (const side of [-1, 1]) {
-                    d.position.set(side * (TRENCH_HALF - 0.9), 0.12, z);
+                    d.position.set(side * WALL_FACE, 0.12, z);
                     d.scale.set(0.16, 0.12, CELL * 0.7);
                     d.updateMatrix();
                     this.edges.push({ i: si, x: d.position.x, z });

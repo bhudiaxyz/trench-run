@@ -19,6 +19,7 @@
  * See also: ui/hud.ts, core/game.ts (lock, TORP_RANGE); CONTRIBUTING.md "17. UI, menus and progress".
  */
 import { TORP_RANGE, type Game } from "../core/game";
+import { clamp } from "../core/math";
 
 /** The readout appears with the port this close (world units). */
 const SHOW_RANGE = 420;
@@ -55,7 +56,7 @@ export function drawTargeting(g: Game) {
     const r = Math.round(-p.z * RANGE_SCALE);
     if (r !== lastRange) range.textContent = String((lastRange = r)).padStart(4, "0");
     // The rails close from the scope's edges to the port's width as it comes into torpedo range.
-    const gap = Math.round(Math.min(1, Math.max(0, (-p.z - 6) / (SHOW_RANGE - TORP_RANGE))) * 20);
+    const gap = Math.round(clamp((-p.z - 6) / (SHOW_RANGE - TORP_RANGE), 0, 1) * 20);
     if (gap !== lastGap) {
         lastGap = gap;
         left.style.transform = `translateX(${-gap}px)`;

@@ -49,7 +49,7 @@ import {
     type Difficulty,
 } from "../core/difficulty";
 import { approachMessage, waveName } from "../core/names";
-import { BOOST, BOUNDS, SHIP_R } from "../core/physics";
+import { BOOST, BOUNDS, SHIP_R, VMAX_X, VMAX_Y } from "../core/physics";
 import { rng } from "../core/math";
 
 export type EnemyKind = "tie" | "interceptor" | "bomber" | "vader";
@@ -124,8 +124,8 @@ export const LOCK_ALIGN = 1.35;
 /** Margin the validator keeps around the ship's collision radius. */
 const RM = SHIP_R + 0.25;
 /** Conservative speeds the validator assumes (fractions of the ship's top speed). */
-const AX = 7.2,
-    AY = 5.6;
+const AX = VMAX_X * 0.72,
+    AY = VMAX_Y * 0.7;
 /** Distance before the port at which the validator needs the ship lined up. */
 const PORT_LEAD = 48;
 

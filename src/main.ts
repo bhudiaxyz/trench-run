@@ -62,7 +62,8 @@ import {
     unlock,
     type MusicMode,
 } from "./fx/audio";
-import { clearInput, HELP, isTouch, pollPads, readInput, setPadHandler, setupInput } from "./player/input";
+import { isTouch, REDUCED_MOTION } from "./device";
+import { clearInput, HELP, pollPads, readInput, setPadHandler, setupInput } from "./player/input";
 import { detectTier, Governor, TIER_SETTINGS, type Tier, type TierSettings } from "./render/tier";
 import { View, type Projector } from "./render/view";
 import { drawHud, message, scoreText } from "./ui/hud";
@@ -129,8 +130,6 @@ const SETTLE = 2;
 const MENU_IDLE_MS = 45_000;
 /** Seconds without input before the menu's reel drops to the tier's idleFps (battery, fans). */
 const IDLE_AFTER = 8;
-/** Reduced motion: no attract reel, so the menu idles too. */
-const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Idle: the loop stops requesting frames when nothing simulates; wake() restarts it.
 let running = false;
 let activeAt = 0;
@@ -354,7 +353,7 @@ function wake() {
 
 function frame(now: number) {
     // The menu reel plays unless a sheet covers it, motion is reduced, or a touch device has sat untouched.
-    const touring = !game && !STILL && !sheetOpen() && !(isTouch && now - lastInput > MENU_IDLE_MS);
+    const touring = !game && !REDUCED_MOTION && !sheetOpen() && !(isTouch && now - lastInput > MENU_IDLE_MS);
     if ((game && !paused) || touring) activeAt = now;
     else if (now - activeAt > SETTLE * 1000) {
         // Idle: no frames, no GPU work, audio suspended, until wake().

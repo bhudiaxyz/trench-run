@@ -26,6 +26,8 @@
  *
  * See also: main.ts (event routing), core/game.ts (GameEvent); CONTRIBUTING.md "16. Audio".
  */
+import { clamp } from "../core/math";
+
 export type MusicMode = "menu" | "space" | "surface" | "trench";
 
 export const sfx = {
@@ -208,13 +210,13 @@ export function setMusic(m: MusicMode) {
 
 /** 0 = calm, 1 = nearly out of shields. */
 export function setMusicIntensity(v: number) {
-    intensity += (Math.min(1, Math.max(0, v)) - intensity) * 0.05;
+    intensity += (clamp(v, 0, 1) - intensity) * 0.05;
 }
 
 /** level 0..1: the engine hum's pitch and loudness (the world's speed). */
 export function setEngine(level: number) {
     if (!ctx || !engine) return;
-    const l = Math.min(1, Math.max(0, level));
+    const l = clamp(level, 0, 1);
     engine.o.frequency.setTargetAtTime(48 + l * 70, ctx.currentTime, 0.1);
     engine.g.gain.setTargetAtTime(muted ? 0 : 0.035 + l * 0.05, ctx.currentTime, 0.15);
 }

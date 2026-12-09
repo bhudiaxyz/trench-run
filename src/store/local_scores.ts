@@ -24,6 +24,7 @@
  */
 import type { MedalId } from "../core/medals";
 import type { ScoreRow } from "./remote_scores";
+import { isTouch } from "../device";
 
 const KEY = "tr-save";
 
@@ -57,8 +58,6 @@ export interface Save {
 /** How many runs the local High scores table keeps. */
 export const LOCAL_MAX = 10;
 
-const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-
 export const save: Save = load();
 
 function load(): Save {
@@ -66,9 +65,9 @@ function load(): Save {
         best: 0,
         reached: 0,
         seenHelp: false,
-        autofire: coarse,
+        autofire: isTouch,
         camera: "chase",
-        assist: coarse,
+        assist: isTouch,
         quality: "auto",
         name: "",
         scores: [],

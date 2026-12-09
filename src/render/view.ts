@@ -84,9 +84,9 @@ import {
     xwingModel,
     type ModelId,
 } from "./models";
-import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField } from "./terrain";
-import { TRENCH_HALF } from "../world/waves";
+import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField, WALL_FACE } from "./terrain";
 import type { TierSettings } from "./tier";
+import { REDUCED_MOTION } from "../device";
 import { blend, cubesMesh, disposeObject, hdr, idlePose, instanced, type Character, type Cube, type PoseState } from "./voxel";
 
 const BLOOM_STRENGTH = 0.85;
@@ -115,8 +115,10 @@ const MODEL_FAR = -230;
 const DEEP_NEAR = 6;
 const DEEP_FAR = 150;
 /** How far the chase camera follows the ship across. Low keeps the level centred; reframe() sizes the
- *  view so a ship at the edge of the flight box (x = 9) still fits: 9 * (1 - FOLLOW_X) + 1.2 <= 7.4 (needHalfW). */
+ *  view so a ship at the edge of the flight box (BOUNDS.wide.x = 9) still fits: 9 * (1 - FOLLOW_X) + 1.2 <= NEED_HALF_W. */
 const FOLLOW_X = 0.35;
+/** The half-width (world units at the ship's plane) reframe() keeps on screen. */
+const NEED_HALF_W = 7.4;
 
 /** Display scale per model kind (the models are authored small; hitboxes are in world units). */
 const SCALE: Partial<Record<EntKind, [number, number, number]>> = {
@@ -213,7 +215,6 @@ const LIGHT_FAR = -60;
 const REAR_SHOW = 2;
 /** Ground kinds that throw bouncing hull chunks when destroyed. */
 const CHUNKY: Partial<Record<EntKind, boolean>> = { bunker: true, tower: true, node: true, wallgun: true, mine: true };
-const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface Live {
     c: Character;
@@ -526,8 +527,7 @@ export class View {
         const fov = this.cockpit ? 72 : aspect >= 1.2 ? FOV : clamp(FOV + (1.2 - aspect) * 40, FOV, 80);
         this.camera.fov = this.baseFov = fov;
         const tan = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-        const needHalfW = 7.4;
-        this.camDist = Math.max(9.5, needHalfW / (tan * aspect));
+        this.camDist = Math.max(9.5, NEED_HALF_W / (tan * aspect));
         this.camera.updateProjectionMatrix();
     }
 
@@ -656,7 +656,7 @@ export class View {
                 const inTrench = game.stage === "trench" && game.entryZ > 0;
                 const floor = inTrench ? this.trenchY + 0.15 : this.surface.heightAt(d.x, d.z, game.scroll) + this.plateY;
                 const n = Math.round(8 * (BLAST_SCALE[k] ?? 1));
-                fx.chunks(d.x, d.y, d.z, COLORS.fireball, n, game.speed, inTrench ? TRENCH_HALF - 0.9 : 0, floor);
+                fx.chunks(d.x, d.y, d.z, COLORS.fireball, n, game.speed, inTrench ? WALL_FACE : 0, floor);
             }
         } else if (e === "spark") fx.hitSparks(d.x, d.y, d.z + 1, COLORS.gold, 6);
         else if (e === "hurt") fx.hitSparks(d.x, d.y, d.z, BLAST_COLOR[d.kind ?? "tie"] ?? COLORS.gold, 9);

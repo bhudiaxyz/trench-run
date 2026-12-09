@@ -24,6 +24,7 @@
  *
  * See also: main.ts, index.html (#hud), styles.css; CONTRIBUTING.md "17. UI, menus and progress".
  */
+import { clamp } from "../core/math";
 import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Game, type Stage } from "../core/game";
 
 /** Scores are shown zero-padded to this many digits (HUD, the menu's best). */
@@ -85,7 +86,7 @@ export function drawHud(g: Game, best: number) {
     else if (g.stage === "surface") p = g.stageDist / (g.wave.d.surfaceLength + 40);
     else if (g.stage === "trench" || g.stage === "miss") p = g.stageDist / (g.wave.trench.length + TRENCH_ENTRY);
     else p = 1;
-    const w = `${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%`;
+    const w = `${(clamp(p, 0, 1) * 100).toFixed(1)}%`;
     if (last.get("prog") !== w) {
         last.set("prog", w);
         $("h-prog").style.width = w;

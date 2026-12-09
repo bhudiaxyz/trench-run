@@ -23,6 +23,7 @@
 import * as THREE from "three";
 import { DOGFIGHT, SQUADRON, SURFACE, TRENCH, previewModel, type CastEntry, type PreviewId } from "./models";
 import { idlePose, type Character } from "./voxel";
+import { REDUCED_MOTION } from "../device";
 
 const SIZE = 192;
 const ENTRIES = new Map<string, CastEntry>([...SQUADRON, ...DOGFIGHT, ...SURFACE, ...TRENCH].map((e) => [e.id, e]));
@@ -61,12 +62,11 @@ export function animatePreviews(root: HTMLElement): () => void {
     };
 
     // Reduced motion: still render (so a changed card shows), but hold the pose and turn.
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let raf = 0,
         last = performance.now(),
         t = 0;
     const frame = (now: number) => {
-        const dt = still ? 0 : Math.max(0, Math.min(0.05, (now - last) / 1000));
+        const dt = REDUCED_MOTION ? 0 : Math.max(0, Math.min(0.05, (now - last) / 1000));
         last = now;
         t += dt;
         for (const cv of canvases) {

@@ -22,7 +22,7 @@
  *
  * See also: render/backdrop.ts, render/terrain.ts, render/view.ts; CONTRIBUTING.md "11. Palette and sectors".
  */
-import { rng } from "./math";
+import { clamp, rng } from "./math";
 
 export interface Sector {
     /** The world this wave passes: shown on the intro card and on the map of the sector select. */
@@ -55,7 +55,7 @@ const c = (h: number, s: number, l: number) => {
         const k = (n + h * 12) % 12;
         return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
     };
-    const q = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+    const q = (v: number) => Math.round(clamp(v, 0, 1) * 255);
     return (q(f(0)) << 16) | (q(f(8)) << 8) | q(f(4));
 };
 

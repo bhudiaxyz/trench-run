@@ -32,6 +32,7 @@
  * See also: render/view.ts, render/preview.ts; CONTRIBUTING.md "12. Voxel models".
  */
 import * as THREE from "three";
+import { clamp } from "../core/math";
 import { COLORS } from "../core/palette";
 import {
     blend,
@@ -674,7 +675,7 @@ export function pickupModel(): Character {
         for (let x = x0; x < x0 + w; x++) {
             const r = Math.hypot(x, y, z) / 2.6;
             const key = (y * 0.6 + z * 0.8 - x * 0.2) / 2.6;
-            const t = Math.min(1, Math.max(0, 0.75 - 0.55 * r + 0.4 * key));
+            const t = clamp(0.75 - 0.55 * r + 0.4 * key, 0, 1);
             cells.push([x, y, z, 1, 1, 1, tone(t), 0.9 + 0.9 * t]);
         }
     const core = part(cells, [0, 0, 0], [0, 0, 0]);
