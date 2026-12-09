@@ -9,7 +9,9 @@
  *   - startup(): the boot sequence behind the splash, one STEPS stage at a time: detect the tier (or
  *     explain a missing WebGL2), build the View, build the attract game, pre-compile the shaders
  *     (view.warmup), wait for fonts (capped at 1.5 s), then show the main menu. step() fills the
- *     splash's targeting gauge, names the stage, and yields two frames so it paints even on slow devices.
+ *     splash's targeting gauge, names the stage, and yields two frames so it paints even on slow devices
+ *     (a task instead in a hidden tab, which gets no frames, so boot still finishes in the background).
+ *     The tier is save.quality (Options) when set, else detected (render/tier.ts).
  *   - showMenu() / startRun(n, salt, practice): switch between the splash menu and a run. Continue
  *     starts at the deepest wave reached; Wave select lists every one reached so far; Daily challenge
  *     flies today's layouts from wave 1 (salt = dailySalt(), best kept per day), racing the day's best
@@ -27,7 +29,8 @@
  *   - Idle: when nothing simulates (paused, game over, a sheet over the menu, the menu under reduced
  *     motion, or the menu on a touch screen untouched for MENU_IDLE_MS), the loop draws SETTLE seconds
  *     more, then stops requesting frames and suspends audio. wake() restarts it on any key, pointer,
- *     wheel, resize, returning tab or gamepad button (pads are polled every 120 ms while idle).
+ *     wheel, resize, returning tab or gamepad button (pads are polled every 120 ms while idle). Frames are
+ *     capped at the tier's maxFps, and the menu's reel drops to its idleFps after IDLE_AFTER s without input.
  *   - Commands: Esc / P / Start pause, M mute, C camera, R restart wave (paused), arrows / d-pad in menus.
  *
  * Usage
@@ -50,7 +53,6 @@ import { medalsFor } from "./core/medals";
 import { ghostAt, loadGhost, Recorder, saveGhost, type GhostTrack } from "./store/local_ghosts";
 import { addMedals, record, recordDaily, save, setOption } from "./store/local_scores";
 import {
-    isMuted,
     setEngine,
     setMusic,
     setMusicIntensity,
@@ -61,7 +63,7 @@ import {
     type MusicMode,
 } from "./fx/audio";
 import { clearInput, HELP, isTouch, pollPads, readInput, setPadHandler, setupInput } from "./player/input";
-import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
+import { detectTier, Governor, TIER_SETTINGS, type Tier, type TierSettings } from "./render/tier";
 import { View, type Projector } from "./render/view";
 import { drawHud, message, scoreText } from "./ui/hud";
 import { feedback } from "./ui/feedback";
@@ -125,6 +127,8 @@ const HIT_STOP = 0.07;
 const SETTLE = 2;
 /** Touch screens: the menu's attract reel stops after this long without input, to save battery. */
 const MENU_IDLE_MS = 45_000;
+/** Seconds without input before the menu's reel drops to the tier's idleFps (battery, fans). */
+const IDLE_AFTER = 8;
 /** Reduced motion: no attract reel, so the menu idles too. */
 const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Idle: the loop stops requesting frames when nothing simulates; wake() restarts it.
@@ -148,12 +152,22 @@ const STEPS = [
     "Calibrating targeting",
 ];
 
+/** Yield to the browser: the next animation frame, or in a hidden tab (no frames) the next task. */
+const nextFrame = () => new Promise<void>((r) => (document.hidden ? setTimeout(r) : requestAnimationFrame(() => r())));
+
 /** Show boot stage i, then yield two frames so the gauge and tip actually paint (slow devices). */
 async function step(i: number) {
     $(".ls-gauge span").style.width = `${(i / STEPS.length) * 100}%`;
     $(".ls-tip").textContent = i < STEPS.length ? `${STEPS[i]}…` : "Ready";
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await nextFrame();
+    await nextFrame();
 }
+
+/** Options' Graphics choice as a tier: high is the phone / tablet row on touch screens. */
+const QUALITY_TIER = { auto: undefined, high: isTouch ? "mobile-high" : "high", mid: "mid", low: "low" } as const satisfies Record<
+    typeof save.quality,
+    Tier | undefined
+>;
 
 function bootError(sub: string, tip: string) {
     $(".ls-sub").textContent = sub;
@@ -170,7 +184,7 @@ function newAttract() {
 
 async function startup() {
     await step(0);
-    const tier = detectTier();
+    const tier = detectTier(QUALITY_TIER[save.quality]);
     if (tier === "none")
         return bootError(
             "This game needs WebGL2, which this browser doesn't provide.",
@@ -231,7 +245,6 @@ function showMenu() {
         { label: "Hall of fame", action: () => hallOfFame() },
         { label: "How to play", action: () => howTo() },
         { label: "Options", action: () => options(showMenu, applyAssist) },
-        { label: isMuted() ? "Sound: off" : "Sound: on", action: () => (toggleMute(), showMenu()) },
     ]);
 }
 
@@ -351,11 +364,13 @@ function frame(now: number) {
     }
     requestAnimationFrame(frame);
     // Cap the render rate (phones and tablets: 60 fps even on 90 / 120 Hz screens; the game ticks at 40 Hz,
-    // so more frames only cost heat and battery). Time owed carries over, so a 90 Hz screen still averages 60.
-    if (settings.maxFps) {
+    // so more frames only cost heat and battery), and the menu's reel lower once nobody is touching anything.
+    // Time owed carries over, so a 90 Hz screen still averages 60.
+    const fps = !game && now - lastInput > IDLE_AFTER * 1000 ? settings.idleFps : settings.maxFps;
+    if (fps) {
         owed += now - lastRender;
         lastRender = now;
-        const min = 1000 / settings.maxFps;
+        const min = 1000 / fps;
         if (owed < min - 1) return;
         owed = Math.min(owed - min, min);
     }

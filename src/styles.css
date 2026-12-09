@@ -780,12 +780,15 @@ body.playing #boot {
  */
 .ls-menu {
     --cols: 1;
+    /* One column is wider, so a label and its hint stay on one line: rows are all one size (1fr), so
+       one wrapped item would make every row taller and push the last ones off a phone's screen. */
+    --col-w: 300px;
     display: none;
-    grid-template-columns: repeat(var(--cols), minmax(0, 270px));
+    grid-template-columns: repeat(var(--cols), minmax(0, var(--col-w)));
     grid-auto-rows: 1fr;
     justify-content: center;
-    gap: 10px 14px;
-    margin: 18px auto;
+    gap: 4px 14px;
+    margin: 14px auto;
 }
 #boot.ready .ls-frame {
     box-sizing: border-box;
@@ -801,9 +804,10 @@ body.playing #boot {
 #boot.ready .ls-menu {
     display: grid;
 }
+/* Compact rows: 36 px with a mouse, 40 px on touch (pointer: coarse), above WCAG's 24 px target minimum. */
 .menu-btn {
-    min-height: 44px;
-    padding: 10px 18px;
+    min-height: 36px;
+    padding: 6px 16px;
     border-radius: 0;
     border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
     border-width: 1px 0;
@@ -813,8 +817,15 @@ body.playing #boot {
     text-transform: uppercase;
     display: flex;
     justify-content: space-between;
-    gap: 16px;
+    gap: 10px;
     align-items: center;
+    /* One line each: a wrapped label would make every (equal) row taller. */
+    white-space: nowrap;
+}
+@media (pointer: coarse) {
+    .menu-btn {
+        min-height: 40px;
+    }
 }
 .menu-btn small {
     color: var(--dim);
@@ -864,6 +875,7 @@ body.playing #boot {
 @media (min-width: 560px) {
     .ls-menu {
         --cols: 2;
+        --col-w: 270px;
     }
 }
 

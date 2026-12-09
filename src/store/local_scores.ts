@@ -6,7 +6,7 @@
  *   score) and show the best score, and remembers the few options the pause / options screens set.
  *
  * Operations
- *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, name, scores, daily, medals }, merged
+ *   - save: the loaded state { best, reached, seenHelp, autofire, camera, assist, quality, name, scores, daily, medals }, merged
  *     over defaults so new fields never break an old save.
  *   - record(score, n): raises best and reached; writes only when something changed.
  *   - markHelpSeen(): first-run How to play is shown once.
@@ -28,6 +28,9 @@ import type { ScoreRow } from "./remote_scores";
 const KEY = "tr-save";
 
 export type CameraMode = "chase" | "cockpit";
+/** Graphics quality from Options: auto (render/tier.ts detects it) or a forced level. */
+export type Quality = "auto" | "high" | "mid" | "low";
+export const QUALITIES: Quality[] = ["auto", "high", "mid", "low"];
 
 export interface Save {
     best: number;
@@ -39,6 +42,8 @@ export interface Save {
     camera: CameraMode;
     /** Aim assist bends lasers toward targets near your line (the default on touch screens). */
     assist: boolean;
+    /** Graphics quality (read once at boot: a change applies on reload). */
+    quality: Quality;
     /** The last name signed on a high-score table. */
     name: string;
     /** This device's high scores, best first: the same rows as the Hall of Fame's. */
@@ -64,6 +69,7 @@ function load(): Save {
         autofire: coarse,
         camera: "chase",
         assist: coarse,
+        quality: "auto",
         name: "",
         scores: [],
         daily: { day: 0, best: 0 },
@@ -74,6 +80,7 @@ function load(): Save {
         if (!Array.isArray(s.scores)) s.scores = [];
         if (typeof s.daily?.day !== "number" || typeof s.daily.best !== "number") s.daily = base.daily;
         if (!s.medals || typeof s.medals !== "object" || Array.isArray(s.medals)) s.medals = {};
+        if (!QUALITIES.includes(s.quality)) s.quality = "auto";
         return s;
     } catch {
         return base;
@@ -115,7 +122,7 @@ export function markHelpSeen() {
     write();
 }
 
-export function setOption<K extends "autofire" | "camera" | "assist" | "name">(key: K, value: Save[K]) {
+export function setOption<K extends "autofire" | "camera" | "assist" | "quality" | "name">(key: K, value: Save[K]) {
     save[key] = value;
     write();
 }

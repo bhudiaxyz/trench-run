@@ -1,5 +1,5 @@
 /**
- * check — headless sanity checks for the pure game logic (no browser, no three.js).
+ * check — headless sanity checks for the pure game logic (no browser, no GPU).
  *
  * Run with `npm run check`. Verifies, without a GPU:
  *   1. Every wave 1..120 generates, and every trench passes the reachability validator.
@@ -16,6 +16,9 @@
  *      daily challenge's seeds and best, and the threat test for fireballs on course.
  *   21..26. Trench chasers, the trench boost and its speed bonus, formations, medals, trench
  *      practice, and the daily ghost's track.
+ *   27. Quality tiers: the settings table's budgets, and the GPU classifier on real renderer strings
+ *      (desktops, laptops and phones / tablets up to about seven years old).
+ *   28. Voxel meshing: only faces open to air, later boxes paint over earlier ones, glow kept apart.
  */
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, progress } from "../src/core/difficulty.ts";
@@ -42,6 +45,8 @@ import { addLocalScore, addMedals, LOCAL_MAX, localQualifies, recordDaily, save 
 import { ACE_SECONDS, MARKSMAN_SHOTS, medalsFor } from "../src/core/medals.ts";
 import { GHOST_STEP, decodeGhost, ghostAt, Recorder } from "../src/store/local_ghosts.ts";
 import { dailySalt, freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
+import { classifyGpu, TIER_SETTINGS } from "../src/render/tier.ts";
+import { voxelFaces } from "../src/render/voxel.ts";
 
 let failed = 0;
 const ok = (cond: boolean, msg: string) => {
@@ -580,6 +585,70 @@ section("26. The daily ghost: a recorded track plays back, and a restarted wave 
     rec.push(0, 1, 0, 1); // the wave restarted
     const cut = decodeGhost(rec.track(1));
     ok(cut[0].length === (Math.floor(1 / GHOST_STEP) + 1) * 2, `a restart cuts the track back (${cut[0].length / 2} samples)`);
+}
+
+section("27. Quality tiers: budgets, and the GPU classifier on real renderer strings");
+{
+    const order = ["high", "mobile-high", "mid", "low"] as const;
+    for (const k of ["mobile-high", "mid", "low"] as const) ok(TIER_SETTINGS[k].maxFps === 60, `${k} caps at 60 fps (phones, tablets)`);
+    for (let i = 0; i < order.length; i++) {
+        const s = TIER_SETTINGS[order[i]];
+        // A 1080p-class screen fits every tier at a 1x ratio, and nothing grows as tiers get cheaper.
+        ok(s.maxPixels >= 1280 * 1000 && s.idleFps > 0 && (s.maxFps === 0 || s.idleFps < s.maxFps), `${order[i]}: pixel budget and idle rate`);
+        ok(s.buildMs > 0 && s.skyOctaves >= 3 && s.skyOctaves <= 5, `${order[i]}: build budget and sky detail`);
+        if (i) {
+            const p = TIER_SETTINGS[order[i - 1]];
+            ok(s.maxPixels <= p.maxPixels && s.shotLights <= p.shotLights && s.msaa <= p.msaa && s.skyOctaves <= p.skyOctaves, `${order[i]} costs no more than ${order[i - 1]}`);
+        }
+    }
+    const t = (renderer: string, mobile = false, cores = 8, memGB?: number) => classifyGpu({ renderer, mobile, cores, memGB });
+    const cases: [string, ReturnType<typeof t>, string][] = [
+        // Desktops and laptops.
+        [t("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11)"), "high", "RTX 4070"],
+        [t("ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11)"), "high", "GTX 1650 (2019)"],
+        [t("ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti Direct3D11)"), "mid", "GTX 1050 Ti (entry discrete)"],
+        [t("ANGLE (NVIDIA, NVIDIA GeForce MX250 Direct3D11)"), "mid", "MX250 (2019 laptop)"],
+        [t("Apple M1"), "high", "Apple M1"],
+        [t("Apple GPU", false, 8), "high", "Safari on Apple Silicon"],
+        [t("Apple GPU", false, 4), "mid", "Safari on an Intel Mac"],
+        [t("ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11)"), "mid", "Iris Xe"],
+        [t("ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11)"), "mid", "Vega 8 (2018-19 Ryzen laptop)"],
+        [t("ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)"), "low", "UHD 620 (2017-19 laptop)"],
+        [t("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))"), "low", "SwiftShader"],
+        [t("ANGLE (NVIDIA GeForce RTX 3060)", false, 8, 2), "low", "2 GB RAM"],
+        // Phones and tablets.
+        [t("Apple GPU", true, 4), "mobile-high", "any iPad / iPhone (Safari masks the model)"],
+        [t("Adreno (TM) 730", true), "mobile-high", "Galaxy S22 / S22 Ultra (Snapdragon)"],
+        [t("Samsung Xclipse 920", true), "mobile-high", "Galaxy S22 / S22 Ultra (Exynos)"],
+        [t("Mali-G710", true), "mobile-high", "Pixel 7 class"],
+        [t("Adreno (TM) 640", true), "mid", "Galaxy S10 (2019, Snapdragon)"],
+        [t("Mali-G76", true), "mid", "Galaxy S10 (2019, Exynos)"],
+        [t("Adreno (TM) 618", true), "low", "budget 2019-20"],
+        [t("Mali-G52", true), "low", "Mali-G52"],
+        [t("PowerVR Rogue GE8320", true), "low", "PowerVR (budget MediaTek)"],
+    ];
+    for (const [got, want, what] of cases) ok(got === want, `${what}: ${want} (got ${got})`);
+}
+
+section("28. Voxel meshing: faces open to air only, later boxes paint over, glow apart");
+{
+    // Two cubes side by side share a face: 10 faces of 2 triangles, 3 vertices each.
+    const pair = voxelFaces([[0, 0, 0, 2, 1, 1, 0x808080]]);
+    ok(pair.solid.pos.length === 10 * 6 * 3 && !pair.glow.pos.length, `a 2x1x1 box has 10 faces (${pair.solid.pos.length / 18})`);
+    // A 3x3x3 block hides its centre: only the outer 54 faces, wherever the boxes overlap.
+    const block = voxelFaces([
+        [0, 0, 0, 3, 3, 3, 0x808080],
+        [1, 1, 1, 1, 1, 1, 0x404040],
+    ]);
+    ok(block.solid.pos.length === 54 * 18, `a 3x3x3 block has 54 faces (${block.solid.pos.length / 18})`);
+    // A later glowing box repaints: the painted voxel moves to the glow set, at its HDR strength.
+    const lit = voxelFaces([
+        [0, 0, 0, 2, 1, 1, 0x808080],
+        [1, 0, 0, 1, 1, 1, 0xff0000, 2],
+    ]);
+    ok(lit.solid.pos.length === 5 * 18 && lit.glow.pos.length === 5 * 18 && lit.glow.col[0] === 2, "a later glow box paints over");
+    // Negative coordinates (models centre on the origin).
+    ok(voxelFaces([[-5, -3, -2, 1, 1, 1, 0x808080]]).solid.pos.length === 6 * 18, "a cube at negative coordinates");
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

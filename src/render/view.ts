@@ -16,7 +16,11 @@
  *   - event(e, data, game): turns a GameEvent into effects: explosions, sparks, shake.
  *   - project(x, y, z, out?): world to screen, for floating score text and the threat markers.
  *   - degrade(): one step down in quality for the Governor (resolution, then bloom, then dust).
- *   - warmup(): compile every shader before play.
+ *   - warmup(): compile every shader before play (then a frame's breath before the first full render).
+ *   - Build-ahead: sync() runs queued jobs for up to TierSettings.buildMs a frame (at least one), so
+ *     nothing heavy is built on the frame it first appears: the wave's fighters as the dogfight starts,
+ *     the surface turrets and every trench obstacle over the approach (or as a practice trench
+ *     starts), the next wave's planet and Death Star during the finale.
  *   - cockpit: camera mode (false chase, true first person). threat: 0..1, how close a blocking
  *     obstacle on the ship's line is (main.ts ticks a warning sound from it).
  *   - setGhost(p): the daily challenge's ghost (store/local_ghosts.ts) at p, or hidden (null).
@@ -47,8 +51,11 @@
  *     eased between stages. The sky, planet and Death Star opt out of fog.
  *   - The chase camera looks straight down -z and follows the ship across only by FOLLOW_X, so the
  *     level (the trench's vanishing point) stays centred in portrait and landscape.
- *   - Models are pooled by kind; per-obstacle models (gates, catwalks, pillars, the port) are built
- *     when first seen and disposed when gone.
+ *   - Models are pooled by kind; per-obstacle models (gates, catwalks, pillars, the port) are kept
+ *     spare by shape once built (a retried trench rebuilds nothing) and freed when the sector changes.
+ *   - Engine glow (TierSettings.engineLight): a point light behind the ship lights the plating and the
+ *     trench walls round it, brighter with thrust.
+ *   - No allocation per frame: poses, the camera's targets, the seen-set and marker colours are reused.
  *   - Render interpolation: every entity keeps its previous tick position; the view blends by game.alpha.
  *
  * See also: render/models.ts, render/backdrop.ts, render/terrain.ts, fx/effects.ts, core/game.ts;
@@ -59,9 +66,9 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, isEnemy, type Ent, type EntKind, type EventData, type Game, type GameEvent } from "../core/game";
+import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, isEnemy, type Ent, type EntKind, type EventData, type Game, type GameEvent, type Stage } from "../core/game";
 import { clamp, lerp, smooth } from "../core/math";
-import { COLORS, type Sector } from "../core/palette";
+import { COLORS, sectorFor, type Sector } from "../core/palette";
 import { ROLL_SECONDS, SHIP_R, VMAX_X, VMAX_Y } from "../core/physics";
 import { Effects } from "../fx/effects";
 import { DeathStar, DustField, SpaceSky, VoxelPlanet, VoxelText } from "./backdrop";
@@ -128,6 +135,25 @@ const SCALE: Partial<Record<EntKind, [number, number, number]>> = {
 const POOLED: EntKind[] = ["tie", "interceptor", "bomber", "vader", "mine", "bunker", "tower", "node", "pickup", "wallgun"];
 /** Entity kinds whose model has another name. */
 const MODEL_OF: Partial<Record<EntKind, ModelId>> = { mine: "probe" };
+const pooledModel = (kind: EntKind) => MODELS[MODEL_OF[kind] ?? (kind as ModelId)]();
+/** Built ahead per pooled ground kind (surface turrets, wall guns, mines): about as many as are in view at once. */
+const GROUND_AHEAD = 5;
+/** A per-obstacle model's shape: equal keys build identical models (the sector's glow aside). */
+const obstacleKey = (kind: EntKind, x: number, y: number, w: number, h: number) =>
+    kind === "gate" ? `gate:${x},${y},${w},${h}` : kind === "pillar" ? `pillar:${w}` : kind === "port" ? `port:${x},${y}` : kind;
+/** A per-obstacle model (catwalk, gate, pillar or the port), coloured by the sector's glow. */
+const obstacleModel = (kind: EntKind, x: number, y: number, w: number, h: number, glow: number) =>
+    kind === "catwalk" ? catwalkModel(glow) : kind === "gate" ? gateModel(x, y, w, h, glow) : kind === "pillar" ? pillarModel(w, glow) : portModel(x, y);
+const IDLE_POSE = idlePose();
+/** The reticle's and the port marker's colours: gold / warning, green on a lock. */
+const RETICLE_GOLD = hdr(COLORS.gold, 2.4);
+const RETICLE_LOCK = hdr(COLORS.port, 2.8);
+const MARKER_WARN = hdr(COLORS.warn, 2.4);
+const MARKER_LOCK = hdr(COLORS.port, 3);
+/** The engine glow: intensity at full thrust, range, and where it sits behind the ship (z). */
+const ENGINE_LIGHT = 9;
+const ENGINE_RANGE = 9;
+const ENGINE_Z = 2.2;
 const BLAST_COLOR: Partial<Record<EntKind, number>> = {
     tie: COLORS.impGlow,
     interceptor: COLORS.impLens,
@@ -193,6 +219,8 @@ interface Live {
     c: Character;
     kind: EntKind;
     pooled: boolean;
+    /** A per-obstacle model's obstacleKey (its spare list). */
+    key?: string;
     glow?: THREE.MeshBasicMaterial[];
 }
 
@@ -217,7 +245,7 @@ export class View {
     /** Called when the GPU context is lost (main.ts pauses the run). */
     onContextLost = () => {};
 
-    private sky = new SpaceSky();
+    private sky: SpaceSky;
     private planet = new VoxelPlanet();
     private deathStar = new DeathStar();
     private text = new VoxelText();
@@ -277,6 +305,17 @@ export class View {
     private hyperFov = 0;
     private boostFov = 0;
     private shotLights: THREE.PointLight[] = [];
+    private engineLight?: THREE.PointLight;
+    /** Work spread over frames (TierSettings.buildMs): models and backdrop built before they are needed. */
+    private jobs: (() => void)[] = [];
+    /** Per-obstacle models out of the scene (built ahead, or released), by obstacleKey. */
+    private spare = new Map<string, Character[]>();
+    /** Reused every frame (no allocation): the ship's pose, an entity's, the seen-set, camera targets. */
+    private shipPose: PoseState = idlePose();
+    private entPose: PoseState = idlePose();
+    private seen = new Set<number>();
+    private camTo = new THREE.Vector3();
+    private camAt = new THREE.Vector3();
     /** This frame's light candidates: [x, y, z, priority], and which spec each uses. */
     private lightAt: number[][] = [];
     private lightSpec: [number, number, number][] = [];
@@ -314,6 +353,7 @@ export class View {
         // Distance fade: a near-black fog, so the far play field is dim and brightens as it closes in.
         this.scene.fog = new THREE.Fog(0x05070f, FADE_NEAR, FADE_FAR);
         this.sun.position.set(-6, 10, 8);
+        this.sky = new SpaceSky(ts.skyOctaves);
         this.scene.add(this.hemi, this.sun, this.sky.mesh, this.planet.group, this.deathStar.group, this.text.group);
 
         this.dust = new DustField(ts.particles);
@@ -362,6 +402,11 @@ export class View {
             this.lightAt.push([0, 0, 0, -Infinity]);
             this.lightSpec.push(LIGHT_BOLT);
             this.scene.add(l);
+        }
+        if (ts.engineLight) {
+            // Always in the scene (dark when the ship is hidden), so the lit shaders never recompile.
+            this.engineLight = new THREE.PointLight(COLORS.engine, 0, ENGINE_RANGE, 1.6);
+            this.scene.add(this.engineLight);
         }
         // The shield shell: voxels spread evenly over an ellipsoid round the ship (a Fibonacci sphere).
         const cubes: Cube[] = [];
@@ -519,6 +564,8 @@ export class View {
         await Promise.race([this.renderer.compileAsync(this.scene, this.camera), lost]);
         el.removeEventListener("webglcontextlost", onLost);
         for (const o of hidden) o.visible = false;
+        // A breath for the page (the splash repaints) before the first full frame uploads everything.
+        await new Promise((r) => setTimeout(r));
         this.composer.render();
         this.effects.clear();
     }
@@ -567,13 +614,15 @@ export class View {
         this.planet.group.position.set(190, 70, -560);
         this.planet.group.scale.setScalar(7.5);
         this.deathStar.group.position.set(-70, 42, -400);
-        // Gate and catwalk glow come from the sector; rebuild any live per-obstacle models.
+        // Gate and catwalk glow come from the sector; rebuild any live or spare per-obstacle models.
         this.live.forEach((l, id) => {
             if (l.pooled) return;
             this.scene.remove(l.c.group);
             disposeObject(l.c.group);
             this.live.delete(id);
         });
+        this.spare.forEach((list) => list.forEach((c) => disposeObject(c.group)));
+        this.spare.clear();
     }
 
     // ---- Events ------------------------------------------------------------------------------------
@@ -642,14 +691,12 @@ export class View {
     private acquire(e: Ent, game: Game): Live {
         const kind = e.kind;
         const glow = game.sector.glow;
-        let c: Character | undefined;
         const pooled = POOLED.includes(kind);
-        if (pooled) c = this.pool.get(kind)?.pop() ?? MODELS[MODEL_OF[kind] ?? (kind as ModelId)]();
-        else if (kind === "catwalk") c = catwalkModel(glow);
-        else if (kind === "gate") c = gateModel(e.x, e.y, e.w, e.h, glow);
-        else if (kind === "pillar") c = pillarModel(e.w, glow);
-        else c = portModel(e.x, e.y);
-        const live: Live = { c, kind, pooled };
+        const key = pooled ? undefined : obstacleKey(kind, e.x, e.y, e.w, e.h);
+        const c = pooled
+            ? (this.pool.get(kind)?.pop() ?? pooledModel(kind))
+            : (this.spare.get(key!)?.pop() ?? obstacleModel(kind, e.x, e.y, e.w, e.h, glow));
+        const live: Live = { c, kind, pooled, key };
         if (kind === "catwalk" || kind === "gate" || kind === "pillar") live.glow = glowMaterials(c.group);
         const s = SCALE[kind];
         if (s) c.group.scale.set(s[0], s[1], s[2]);
@@ -659,11 +706,67 @@ export class View {
 
     private release(l: Live) {
         this.scene.remove(l.c.group);
-        if (l.pooled) {
-            let list = this.pool.get(l.kind);
-            if (!list) this.pool.set(l.kind, (list = []));
-            list.push(l.c);
-        } else disposeObject(l.c.group);
+        // The collision warning tints the glow: a model set aside goes back to its plain colour.
+        if (l.glow) for (const m of l.glow) m.color.setRGB(1, 1, 1);
+        if (l.pooled) this.stash(this.pool, l.kind, l.c);
+        else this.stash(this.spare, l.key!, l.c);
+    }
+
+    private stash<K>(map: Map<K, Character[]>, k: K, c: Character) {
+        let list = map.get(k);
+        if (!list) map.set(k, (list = []));
+        list.push(c);
+    }
+
+    /** Queue the builds a stage is about to need (called as each stage begins). */
+    private planAhead(game: Game, stage: Stage) {
+        const w = game.wave;
+        const pooled = (kind: EntKind, n: number) => {
+            for (let i = this.pool.get(kind)?.length ?? 0; i < n; i++) this.jobs.push(() => this.stash(this.pool, kind, pooledModel(kind)));
+        };
+        if (stage === "space") {
+            // The wave's fighters: as many of each kind as its biggest group, before they arrive.
+            const most = new Map<EntKind, number>();
+            for (const g of w.groups) most.set(g.kind, Math.max(most.get(g.kind) ?? 0, g.count));
+            most.forEach((n, kind) => pooled(kind, n));
+        } else if (stage === "approach" || (stage === "trench" && game.practice)) {
+            const ground = new Map<EntKind, number>();
+            for (const it of w.surface ?? []) ground.set(it.kind, (ground.get(it.kind) ?? 0) + 1);
+            const shapes = new Map<string, () => Character>();
+            const need = new Map<string, number>();
+            const sectorN = this.sectorN;
+            const glow = game.sector.glow;
+            const shape = (kind: EntKind, x: number, y: number, w: number, h: number) => {
+                const k = obstacleKey(kind, x, y, w, h);
+                need.set(k, (need.get(k) ?? 0) + 1);
+                shapes.set(k, () => obstacleModel(kind, x, y, w, h, glow));
+            };
+            for (const it of w.trench.items) {
+                if (it.kind === "wallgun" || it.kind === "mine") ground.set(it.kind, (ground.get(it.kind) ?? 0) + 1);
+                else shape(it.kind, it.x, it.y, it.w, it.h);
+            }
+            shape("port", w.trench.port.x, w.trench.port.y, 0, 0);
+            ground.forEach((n, kind) => pooled(kind, Math.min(n, GROUND_AHEAD)));
+            need.forEach((n, k) => {
+                for (let i = this.spare.get(k)?.length ?? 0; i < n; i++)
+                    // A sector change in between frees the spares and changes the glow: skip a stale job.
+                    this.jobs.push(() => this.sectorN === sectorN && this.stash(this.spare, k, shapes.get(k)!()));
+            });
+        } else if (stage === "boom" && !game.practice) {
+            const n = game.n + 1,
+                s = sectorFor(n);
+            this.jobs.push(
+                () => this.deathStar.prepare(s),
+                () => this.planet.prepare(s, 1000 + n)
+            );
+        }
+    }
+
+    /** Run queued jobs for up to the tier's buildMs (always at least one, so the queue drains). */
+    private pump() {
+        const end = performance.now() + this.ts.buildMs;
+        do this.jobs.shift()!();
+        while (this.jobs.length && performance.now() < end);
     }
 
     /** Remove every live model (a new run). */
@@ -673,6 +776,8 @@ export class View {
         this.effects.clear();
         this.shipVisible = true;
         this.sectorN = -1;
+        // A new game starts its stage afresh (its build-ahead is planned again).
+        this.lastStage = "";
     }
 
     // ---- Frame -------------------------------------------------------------------------------------
@@ -700,7 +805,9 @@ export class View {
             // can linger (every effect would have faded already: the longest lives about 1.6 s).
             if (stage === "surface" || stage === "trench") this.effects.clear();
             this.lastStage = stage;
+            this.planAhead(game, stage);
         }
+        if (this.jobs.length) this.pump();
         this.updateDive(game);
 
         // ---- The ship
@@ -716,17 +823,20 @@ export class View {
         const steer = clamp(Math.hypot(s.vx / VMAX_X, s.vy / VMAX_Y), 0, 1);
         const rolling = s.roll > 0 ? 1 - s.roll / ROLL_SECONDS : 0;
         const spin = s.roll > 0 ? s.rollDir * Math.PI * 2 * smooth(0, 1, rolling) : 0;
-        const pose: PoseState = {
-            dt,
-            t,
-            roll: this.roll + spin,
-            pitch: this.pitch,
-            open: this.open,
-            thrust: clamp(0.5 + game.speed / 140, 0.5, 1) + 0.35 * steer + (s.roll > 0 ? 0.4 : 0),
-            aux: 0,
-            flash: s.invuln > 1.2 && !game.god ? 0.7 : 0,
-        };
+        const pose = this.shipPose;
+        pose.dt = dt;
+        pose.t = t;
+        pose.roll = this.roll + spin;
+        pose.pitch = this.pitch;
+        pose.open = this.open;
+        pose.thrust = clamp(0.5 + game.speed / 140, 0.5, 1) + 0.35 * steer + (s.roll > 0 ? 0.4 : 0);
+        pose.aux = 0;
+        pose.flash = s.invuln > 1.2 && !game.god ? 0.7 : 0;
         this.ship.pose(pose);
+        if (this.engineLight) {
+            this.engineLight.position.set(sx, sy - 0.2, ENGINE_Z);
+            this.engineLight.intensity = this.shipRoot.visible ? ENGINE_LIGHT * (pose.thrust / 1.35) * (0.92 + 0.08 * Math.sin(t * 37)) : 0;
+        }
         if (showShip && dt > 0) {
             this.trailFlip ^= 1;
             if (this.trailFlip) for (const ox of [-1.15, 1.15]) for (const oy of [-0.45, 0.45]) this.effects.trail(sx + ox, sy + oy, 1.4, COLORS.engine);
@@ -796,7 +906,8 @@ export class View {
 
     private syncEntities(game: Game, a: number, dt: number, sx: number, sy: number) {
         const ship = game.ship;
-        const seen = new Set<number>();
+        const seen = this.seen;
+        seen.clear();
         let nl = 0,
             nf = 0;
         let threat = 0;
@@ -845,7 +956,8 @@ export class View {
             seen.add(e.id);
             const g = l.c.group;
             g.position.set(x, 0, z);
-            const base: PoseState = idlePose(this.t + e.id);
+            const base = Object.assign(this.entPose, IDLE_POSE);
+            base.t = this.t + e.id;
             base.dt = dt;
             base.flash = e.flash > 0 ? 0.6 : 0;
             if (isEnemy(e.kind)) {
@@ -928,11 +1040,11 @@ export class View {
             this.portMarker.position.set(portEnt.x, portEnt.y + this.trenchY, portEnt.z + 1);
             const near = clamp(1 - -portEnt.z / 150, 0, 1);
             this.portMarker.scale.setScalar(1 + (1 - near) * 1.2);
-            const c = game.lock ? hdr(COLORS.port, 3) : hdr(COLORS.warn, 2.4);
-            for (const m of this.markerMats.slice(this.markerMats.length - 4)) m.color.copy(c);
+            const c = game.lock ? MARKER_LOCK : MARKER_WARN;
+            for (let i = this.markerMats.length - 4; i < this.markerMats.length; i++) this.markerMats[i].color.copy(c);
         }
         // The reticle turns green on a lock.
-        for (const m of this.markerMats.slice(0, 5)) m.color.copy(game.lock ? hdr(COLORS.port, 2.8) : hdr(COLORS.gold, 2.4));
+        for (let i = 0; i < 5; i++) this.markerMats[i].color.copy(game.lock ? RETICLE_LOCK : RETICLE_GOLD);
     }
 
     /** Keep the shot lights on the nearest shots (the torpedo first): replace the weakest candidate. */
@@ -1136,8 +1248,8 @@ export class View {
 
     private moveCamera(sx: number, sy: number, dt: number) {
         const c = this.camera;
-        const tp = new THREE.Vector3();
-        const tl = new THREE.Vector3();
+        const tp = this.camTo;
+        const tl = this.camAt;
         if (this.cockpit) {
             tp.set(sx, sy + 0.55, 1.4);
             tl.set(sx, sy + 0.3, -40);

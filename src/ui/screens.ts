@@ -8,8 +8,9 @@
  *
  * Operations
  *   - howTo(then?): the How to play sheet with its turntable previews; Start / Back runs `then`.
- *   - options(then?, onAssist?): Auto-fire, Aim assist, Camera, Sound. onAssist applies the new aim assist
- *     to a run in progress.
+ *   - options(then?, onAssist?): Auto-fire, Aim assist, Camera, Graphics, Sound. onAssist applies the new
+ *     aim assist to a run in progress. Graphics (auto, high, medium, low) is read at boot, so a change
+ *     offers Reload now.
  *   - waveSelect(start, title?): every wave reached so far; picking one starts it (Trench practice
  *     passes its own start and title).
  *   - medalsSheet(): each medal (core/medals.ts), how to earn it, and how often you have.
@@ -22,7 +23,7 @@
  */
 import type { Game } from "../core/game";
 import { MEDALS, type MedalId } from "../core/medals";
-import { markHelpSeen, save, setOption } from "../store/local_scores";
+import { markHelpSeen, QUALITIES, save, setOption } from "../store/local_scores";
 import { isMuted, toggleMute } from "../fx/audio";
 import { HELP } from "../player/input";
 import { animatePreviews } from "../render/preview";
@@ -30,6 +31,9 @@ import { MODIFIER_NAME } from "../world/waves";
 import { closeSheet, esc, howToBody, renderButtons, showSheet, waveSelectBody, wireHowTo } from "./menu";
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
+/** The quality this page booted with (main.ts reads save.quality once, at startup). */
+const BOOT_QUALITY = save.quality;
+const QUALITY_NAME = { auto: "auto", high: "high", mid: "medium", low: "low" } as const;
 
 export function bindings() {
     return `<dl class="bindings">${HELP.map(([k, a]) => `<dt>${esc(k)}</dt><dd>${esc(a)}</dd>`).join("")}</dl>`;
@@ -58,7 +62,7 @@ export function options(then?: () => void, onAssist?: () => void) {
         const done = () => (closeSheet(), then?.());
         showSheet({
             title: "Options",
-            body: `<p class="cr-note">Auto-fire keeps the lasers going (it pauses in the trench, so the Force bonus stays possible). Aim assist bends your lasers toward targets close to your line, a little less each wave, and keeps the guns cooler. The cockpit view has no ship in sight.</p>`,
+            body: `<p class="cr-note">Auto-fire keeps the lasers going (it pauses in the trench, so the Force bonus stays possible). Aim assist bends your lasers toward targets close to your line, a little less each wave, and keeps the guns cooler. The cockpit view has no ship in sight. Graphics auto picks a level for this device; lower it if play stutters.</p>`,
             actions: [
                 {
                     label: `Auto-fire: ${save.autofire ? "on" : "off"}`,
@@ -77,7 +81,12 @@ export function options(then?: () => void, onAssist?: () => void) {
                     kbd: "C",
                     action: () => (setOption("camera", save.camera === "chase" ? "cockpit" : "chase"), draw()),
                 },
+                {
+                    label: `Graphics: ${QUALITY_NAME[save.quality]}${save.quality !== BOOT_QUALITY ? " (reload to apply)" : ""}`,
+                    action: () => (setOption("quality", QUALITIES[(QUALITIES.indexOf(save.quality) + 1) % QUALITIES.length]), draw()),
+                },
                 { label: `Sound: ${isMuted() ? "off" : "on"}`, kbd: "M", action: () => (toggleMute(), draw()) },
+                ...(save.quality !== BOOT_QUALITY ? [{ label: "Reload now", action: () => location.reload() }] : []),
                 { label: "Back", primary: true, kbd: "Esc", action: done },
             ],
             onBack: done,

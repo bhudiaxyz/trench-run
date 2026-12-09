@@ -12,14 +12,18 @@
  *     direction grid so every nebula patch and star is a chunky pixel. Slow drift keeps it alive.
  *     The nebula is drawn at NEBULA_K brightness, and the stars are sparse (STAR_RATE) and dimmed
  *     (STAR_K), so neither competes with play. A voxel spiral galaxy (GAL_*) lights the clouds near it
- *     and is shadowed by the ones in front.
+ *     and is shadowed by the ones in front. It draws after the opaque scene at the far plane, so its
+ *     noise runs only on pixels the plating, trench and ships leave open; `octaves` (TierSettings
+ *     skyOctaves) trims it on weak GPUs.
  *   - VoxelPlanet: a half-shell of cubes shaded by latitude bands and Noise3, with storm spots and
- *     optional rings.
+ *     optional rings. Built meshes are kept per sector (BUILT_KEEP), so the menu's reel and a wave
+ *     after prepare(sector, seed) only swap meshes in.
  *   - DeathStar: a front-hemisphere shell of cubes with an equatorial trench, city-block plating,
  *     panel lines, lit windows and a superlaser dish glowing green, drawn at DEATH_STAR_K while whole.
  *     explode(e) is the finale (after thrust-force's explosions): a faceted white-hot core, hull
  *     cubes that ignite, fly out and cool through an ember ramp, additive spark particles (a sphere
- *     and an equatorial disc) and three additive shockwave rings.
+ *     and an equatorial disc) and three additive shockwave rings. Kept per sector and built ahead by
+ *     prepare(sector), as VoxelPlanet's (a station is put back together before it is set aside).
  *   - VoxelText: lines of glowing 5x7-pixel letters made of cubes (the grid that "spells out" the
  *     message on the approach, as in the 1983 game).
  *   - DustField: line-segment streaks that rush toward the camera, longer the faster you fly, at
@@ -78,7 +82,9 @@ const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
 void main() {
     vDir = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    // At the far plane (z = w): drawn after the opaque scene with the depth test on, the fragment
+    // shader only runs where nothing nearer has been drawn.
+    gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww;
 }`;
 
 const SKY_FRAG = /* glsl */ `
@@ -108,7 +114,7 @@ float n3(vec3 x) {
 }
 float fbm(vec3 p) {
     float a = 0.5, s = 0.0;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < OCTAVES; i++) {
         s += a * n3(p);
         p = p * 2.03 + vec3(1.7, 9.2, 3.1);
         a *= 0.5;
@@ -170,8 +176,9 @@ export class SpaceSky {
     readonly mesh: THREE.Mesh;
     private mat: THREE.ShaderMaterial;
 
-    constructor(pixels = 140) {
+    constructor(octaves = 5, pixels = 140) {
         this.mat = new THREE.ShaderMaterial({
+            defines: { OCTAVES: octaves },
             vertexShader: SKY_VERT,
             fragmentShader: SKY_FRAG,
             uniforms: {
@@ -185,11 +192,11 @@ export class SpaceSky {
             },
             side: THREE.BackSide,
             depthWrite: false,
-            depthTest: false,
             fog: false,
         });
         this.mesh = new THREE.Mesh(new THREE.SphereGeometry(700, 32, 20), this.mat);
-        this.mesh.renderOrder = -100;
+        // Last of the opaque objects (transparent ones always follow), so it shades only open sky.
+        this.mesh.renderOrder = 1000;
         this.mesh.frustumCulled = false;
     }
 
@@ -219,12 +226,13 @@ export function planetVoxels(s: Sector, seed: number, R = 14): Cube[] {
     const noise = new Noise3(seed);
     const out: Cube[] = [];
     const bands = s.bands.map((h) => new THREE.Color(h));
+    const n = new THREE.Vector3();
     for (let x = -R; x <= R; x++)
         for (let y = -R; y <= R; y++)
             for (let z = -2; z <= R; z++) {
                 const r = Math.sqrt(x * x + y * y + z * z);
                 if (r > R + 0.2 || r < R - 1.3) continue;
-                const n = new THREE.Vector3(x, y, z).normalize();
+                n.set(x, y, z).normalize();
                 const lat = y / R;
                 const wob = noise.fbm(x * 0.12, y * 0.35, z * 0.12, 3, 2, 0.5);
                 const t = (lat * 0.5 + 0.5) * bands.length * 1.6 + wob * 3.2;
@@ -270,34 +278,73 @@ function meanLum(cubes: Cube[]) {
     return Math.max(1e-4, s / Math.max(1, cubes.length));
 }
 
-export class VoxelPlanet {
-    readonly group = new THREE.Group();
-    private body?: THREE.InstancedMesh;
-    private ring?: THREE.InstancedMesh;
+/** Built planets and stations kept, newest last: the menu reel's three sectors plus the next wave's.
+ *  A set is a few hundred KB of instance data. */
+const BUILT_KEEP = 4;
 
-    setSector(s: Sector, seed: number) {
-        this.clear();
-        const body = planetVoxels(s, seed);
-        this.body = cubesMesh(body, 1);
-        (this.body.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_LUM / meanLum(body));
-        this.group.add(this.body);
-        if (s.rings) {
-            const ring = ringVoxels(s);
-            this.ring = cubesMesh(ring, 1);
-            (this.ring.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_LUM / meanLum(ring));
-            this.group.add(this.ring);
+/** A small cache of built sector meshes, oldest evicted (and freed) first; `current` is never evicted. */
+class Built<K, V> {
+    private map = new Map<K, V>();
+    constructor(private free: (v: V) => void) {}
+    get(k: K) {
+        const v = this.map.get(k);
+        if (v !== undefined) (this.map.delete(k), this.map.set(k, v));
+        return v;
+    }
+    put(k: K, v: V, current?: V) {
+        this.map.set(k, v);
+        for (const [ok, ov] of this.map) {
+            if (this.map.size <= BUILT_KEEP) break;
+            if (ov === v || ov === current) continue;
+            this.map.delete(ok);
+            this.free(ov);
         }
     }
+    clear() {
+        this.map.forEach(this.free);
+        this.map.clear();
+    }
+}
 
-    private clear() {
-        for (const m of [this.body, this.ring]) {
-            if (!m) continue;
-            this.group.remove(m);
-            m.geometry.dispose();
-            (m.material as THREE.Material).dispose();
-            m.dispose();
+type PlanetMeshes = { body: THREE.InstancedMesh; ring?: THREE.InstancedMesh };
+
+export class VoxelPlanet {
+    readonly group = new THREE.Group();
+    private shown?: PlanetMeshes;
+    /** By seed: view.ts passes 1000 + the wave, which also fixes the sector. */
+    private built = new Built<number, PlanetMeshes>((m) => free(m.body, m.ring));
+
+    private build(s: Sector, seed: number): PlanetMeshes {
+        const cubes = planetVoxels(s, seed);
+        const body = cubesMesh(cubes, 1);
+        (body.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_LUM / meanLum(cubes));
+        let ring: THREE.InstancedMesh | undefined;
+        if (s.rings) {
+            const rc = ringVoxels(s);
+            ring = cubesMesh(rc, 1);
+            (ring.material as THREE.MeshBasicMaterial).color.setScalar(PLANET_LUM / meanLum(rc));
         }
-        this.body = this.ring = undefined;
+        return { body, ring };
+    }
+
+    private get(s: Sector, seed: number) {
+        let m = this.built.get(seed);
+        if (!m) this.built.put(seed, (m = this.build(s, seed)), this.shown);
+        return m;
+    }
+
+    /** Build a wave's planet ahead of setSector. */
+    prepare(s: Sector, seed: number) {
+        this.get(s, seed);
+    }
+
+    setSector(s: Sector, seed: number) {
+        const m = this.get(s, seed);
+        if (m === this.shown) return;
+        if (this.shown) this.group.remove(this.shown.body, ...(this.shown.ring ? [this.shown.ring] : []));
+        this.shown = m;
+        this.group.add(m.body);
+        if (m.ring) this.group.add(m.ring);
     }
 
     update(t: number) {
@@ -305,7 +352,18 @@ export class VoxelPlanet {
     }
 
     dispose() {
-        this.clear();
+        this.built.clear();
+        this.shown = undefined;
+    }
+}
+
+/** Free instanced meshes' GPU memory (geometry, material, instance buffers). */
+function free(...meshes: (THREE.InstancedMesh | undefined)[]) {
+    for (const m of meshes) {
+        if (!m) continue;
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+        m.dispose();
     }
 }
 
@@ -327,12 +385,13 @@ export function deathStarVoxels(s: Sector, R = 22): (Cube & { glow: boolean })[]
     const dish = new THREE.Vector3(-0.5, 0.42, 0.76).normalize();
     const green = hdr(COLORS.port, 2.6);
     const lineGlow = hdr(s.glow, 1.7);
+    const n = new THREE.Vector3();
     for (let x = -R; x <= R; x++)
         for (let y = -R; y <= R; y++)
             for (let z = -2; z <= R; z++) {
                 const r = Math.sqrt(x * x + y * y + z * z);
                 if (r > R + 0.1 || r < R - 3.4) continue;
-                const n = new THREE.Vector3(x, y, z).normalize();
+                n.set(x, y, z).normalize();
                 const ang = Math.acos(Math.min(1, n.dot(dish)));
                 const trench = Math.abs(y) <= 1;
                 // Each region keeps a shell 1.2 thick at its own depth: the surface, the superlaser
@@ -537,21 +596,38 @@ export class DeathStar {
         }
     }
 
-    setSector(s: Sector) {
-        if (this.mesh) {
-            this.group.remove(this.mesh);
-            this.mesh.geometry.dispose();
-            (this.mesh.material as THREE.Material).dispose();
-            this.mesh.dispose();
-        }
-        this.cubes = deathStarVoxels(s);
+    private build(s: Sector) {
+        const cubes = deathStarVoxels(s);
         const r = rng(99);
-        this.rnd = this.cubes.map(() => r());
+        const rnd = cubes.map(() => r());
         // The torpedo goes in at the equatorial trench, front and centre: ignition races out from there.
         const R = 22;
-        this.ignite = this.cubes.map((c, i) => (Math.hypot(c.x, c.y, c.z - R) / (2 * R)) * 0.26 + this.rnd[i] * 0.04);
-        this.mesh = cubesMesh(this.cubes, this.size);
-        (this.mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K);
+        const ignite = cubes.map((c, i) => (Math.hypot(c.x, c.y, c.z - R) / (2 * R)) * 0.26 + rnd[i] * 0.04);
+        const mesh = cubesMesh(cubes, this.size);
+        (mesh.material as THREE.MeshBasicMaterial).color.setScalar(DEATH_STAR_K);
+        return { cubes, rnd, ignite, mesh };
+    }
+    private built = new Built<Sector, ReturnType<DeathStar["build"]>>((b) => free(b.mesh));
+
+    private shown?: ReturnType<DeathStar["build"]>;
+
+    private get(s: Sector) {
+        let b = this.built.get(s);
+        if (!b) this.built.put(s, (b = this.build(s)), this.shown);
+        return b;
+    }
+
+    /** Build a sector's station ahead of setSector (the current one may still be exploding). */
+    prepare(s: Sector) {
+        this.get(s);
+    }
+
+    setSector(s: Sector) {
+        // Put the old station back together before it is set aside: a cached mesh is reused whole.
+        if (this.exploded) this.explode(0);
+        if (this.mesh) this.group.remove(this.mesh);
+        this.shown = this.get(s);
+        ({ cubes: this.cubes, rnd: this.rnd, ignite: this.ignite, mesh: this.mesh } = this.shown);
         this.group.add(this.mesh);
         this.glow.copy(hdr(s.glow, 2.2));
         // A new station is whole: hide every part of the last one's explosion here, because clearing
@@ -733,10 +809,8 @@ export class DeathStar {
         const sm = this.sparks.material as THREE.PointsMaterial;
         sm.map?.dispose();
         sm.dispose();
-        if (!this.mesh) return;
-        this.mesh.geometry.dispose();
-        (this.mesh.material as THREE.Material).dispose();
-        this.mesh.dispose();
+        this.built.clear();
+        this.mesh = this.shown = undefined;
     }
 }
 
@@ -871,7 +945,12 @@ export class DustField {
             } else this.base[i * 3 + 2] = z;
             const x = this.base[i * 3],
                 y = this.base[i * 3 + 1];
-            this.pos.set([x, y, z, x, y, z - len], i * 6);
+            const p = this.pos,
+                j = i * 6;
+            p[j] = p[j + 3] = x;
+            p[j + 1] = p[j + 4] = y;
+            p[j + 2] = z;
+            p[j + 5] = z - len;
         }
         (this.lines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }

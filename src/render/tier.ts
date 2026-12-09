@@ -2,27 +2,37 @@
  * Tier — GPU classification into four quality tiers and the per-tier settings table.
  *
  * Purpose
- *   Scales visual cost to the device so older phones and laptops stay smooth while current
- *   desktops get the full look. A scene of instanced voxels is cheap, so the tiers only trade
- *   resolution, anti-aliasing, bloom, dust count and the shot lights.
- *     high         desktop discrete GPU / Apple Silicon: DPR 2, 4x MSAA, bloom, uncapped frame rate
- *     mobile-high  flagship phone / tablet, any WebGL2 iPad / iPhone: DPR 2 (<= 3.7 MP), 2x MSAA, bloom, 60 fps cap
- *     mid          modern integrated GPU, 2019-21 phones: DPR 1.5 (<= 2.1 MP), 2x MSAA, bloom, 60 fps
- *     low          older Intel UHD/HD, budget phones, software GL: DPR 1, no MSAA, no bloom, 60 fps
+ *   Scales visual cost to the device so phones, tablets and laptops up to about seven years old stay
+ *   smooth while current desktops get the full look. A scene of instanced voxels is cheap, so the
+ *   tiers only trade resolution, anti-aliasing, bloom, dust count, the shot lights, the engine glow
+ *   and the sky's noise detail.
+ *     high         desktop discrete GPU / Apple Silicon: DPR 2, 4x MSAA, bloom, engine glow, uncapped
+ *     mobile-high  flagship phone / tablet (Galaxy S22 class: Adreno 7xx, Xclipse; any WebGL2 iPad /
+ *                  iPhone): DPR 2 (<= 2.6 MP), 2x MSAA, bloom, engine glow, 60 fps cap
+ *     mid          modern integrated GPU, 2019-21 phones (Galaxy S10: Adreno 640, Mali-G76): DPR 1.5
+ *                  (<= 2.1 MP), 2x MSAA, bloom, 60 fps
+ *     low          older Intel UHD/HD, budget phones, software GL: DPR 1, no MSAA, no bloom, a lighter
+ *                  sky, 60 fps
  *
  * Operations
  *   - TIER_SETTINGS: one row per tier.
  *   - classifyGpu(probe): pure mapping from {renderer string, mobile, cores, memGB} to a tier
  *     (the same rules as the sibling thrust-force project, asserted there against real strings).
- *   - detectTier(): `?tier=high|mobile-high|mid|low` override, else probes a throwaway WebGL2
- *     context for UNMASKED_RENDERER_WEBGL and classifies. Returns 'none' without WebGL2.
+ *   - detectTier(preferred?): probes a throwaway WebGL2 context (high-performance, like the real
+ *     renderer) for UNMASKED_RENDERER_WEBGL and releases it; returns 'none' without WebGL2, even when a
+ *     tier is forced, so boot can explain why. Then `?tier=high|mobile-high|mid|low`, the Options
+ *     choice (preferred), or the classifier picks the tier (thrust-force's order).
  *   - Governor: steps quality down at runtime if frames stay slow (resolution, then bloom,
  *     then dust), so a wrong guess on an old phone or tablet still ends up smooth.
  *
  * Usage
- *   main.ts: const tier = detectTier(); new View(el, TIER_SETTINGS[tier]).
+ *   main.ts: const tier = detectTier(save.quality); new View(el, TIER_SETTINGS[tier]). Add a field to
+ *   TierSettings and all four rows.
  *
- * See also: render/view.ts, main.ts; CONTRIBUTING.md "18. Quality tiers".
+ * Highlights
+ *   - classifyGpu is asserted against real renderer strings in scripts/check.ts.
+ *
+ * See also: render/view.ts, main.ts, scripts/check.ts; CONTRIBUTING.md "18. Quality tiers".
  */
 export type Tier = "high" | "mobile-high" | "mid" | "low";
 
@@ -33,6 +43,15 @@ export interface TierSettings {
     maxPixels: number;
     /** Render-rate cap (0 = the display's rate). The game ticks at 40 Hz, so 60 fps is plenty on phones. */
     maxFps: number;
+    /** Render rate for the menu's attract reel once nobody has touched anything for IDLE_AFTER s (main.ts). */
+    idleFps: number;
+    /** Main-thread ms a frame for models built ahead of need (View's build queue); at least one job runs. */
+    buildMs: number;
+    /** fBm octaves in the nebula sky (render/backdrop.ts): its full-screen cost on weak GPUs. */
+    skyOctaves: number;
+    /** A point light at the engines that lights the plating and trench walls round the ship. Fixed per
+     *  tier, like shotLights, so the lit shaders are compiled for it once. */
+    engineLight: boolean;
     /** MSAA samples on the post-processing render target (0 = off). */
     msaa: number;
     bloom: boolean;
@@ -49,37 +68,53 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         dprCap: 2,
         maxPixels: 8.3 * MP,
         maxFps: 0,
+        idleFps: 30,
+        buildMs: 6,
         msaa: 4,
         bloom: true,
         particles: 260,
         shotLights: 4,
+        skyOctaves: 5,
+        engineLight: true,
     },
     "mobile-high": {
         dprCap: 2,
-        maxPixels: 3.7 * MP,
+        maxPixels: 2.6 * MP,
         maxFps: 60,
+        idleFps: 30,
+        buildMs: 4,
         msaa: 2,
         bloom: true,
         particles: 200,
         shotLights: 2,
+        skyOctaves: 5,
+        engineLight: true,
     },
     mid: {
         dprCap: 1.5,
         maxPixels: 2.1 * MP,
         maxFps: 60,
+        idleFps: 30,
+        buildMs: 4,
         msaa: 2,
         bloom: true,
         particles: 200,
         shotLights: 1,
+        skyOctaves: 5,
+        engineLight: false,
     },
     low: {
         dprCap: 1,
         maxPixels: 1.3 * MP,
         maxFps: 60,
+        idleFps: 24,
+        buildMs: 3,
         msaa: 0,
         bloom: false,
         particles: 200,
         shotLights: 0,
+        skyOctaves: 4,
+        engineLight: false,
     },
 };
 
@@ -117,10 +152,8 @@ export function classifyGpu(p: GpuProbe): Tier {
     return p.cores >= 8 ? "mid" : "low";
 }
 
-/** `?tier=` wins, then the GPU probe. */
-export function detectTier(): Tier | "none" {
-    const forced = new URLSearchParams(location.search).get("tier");
-    if (forced && forced in TIER_SETTINGS) return forced as Tier;
+/** `?tier=` wins, then the Options choice, then the GPU probe. */
+export function detectTier(preferred?: Tier): Tier | "none" {
     let renderer = "";
     try {
         const gl = document.createElement("canvas").getContext("webgl2", { powerPreference: "high-performance" });
@@ -131,6 +164,10 @@ export function detectTier(): Tier | "none" {
     } catch {
         return "none";
     }
+    // Overrides only once WebGL2 is known to work, so a forced tier can't hide a missing WebGL2.
+    const forced = new URLSearchParams(location.search).get("tier");
+    if (forced && forced in TIER_SETTINGS) return forced as Tier;
+    if (preferred && preferred in TIER_SETTINGS) return preferred;
     const ua = navigator.userAgent;
     const mobile = /Mobi|Android|iPad|iPhone/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
     return classifyGpu({

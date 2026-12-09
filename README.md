@@ -35,6 +35,7 @@ having fired a laser in the trench for a bonus. Quick kills build a **combo** of
 take a hit, and scraping past a trench obstacle scores a **close call**. From wave 10 some waves bring
 a twist: an ion storm that shortens your sight, an ace squadron of tougher fighters, or a barrage.
 **Aim assist** (on by default on touch screens, in Options) bends your lasers toward nearby targets.
+Options also sets **Graphics** (auto, or high, medium or low if play stutters) and **Sound** (or press M).
 
 Hold the trigger too long and your **guns overheat** for a moment (aim assist keeps them cooler).
 A **barrel roll** throws you sideways and lets fireballs pass through you. From wave 4 a **hunter**

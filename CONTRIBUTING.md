@@ -255,9 +255,27 @@ controls, so thumbs never cover the action.
 An HDR half-float target through `RenderPass`, `UnrealBloomPass`, `OutputPass` (ACES tone mapping).
 Glow voxels use `MeshBasicMaterial` with HDR vertex colours and `toneMapped: false`, so they bloom.
 Fog (dark, sector-tinted) hides spawn and loop points. Entities: models are pooled by kind
-(`Map<kind, Character[]>`), per-obstacle models (gate, catwalk, pillar, port) are built on sight and
-disposed; fireballs and lasers are single instanced meshes. The camera banks into turns and shakes on
+(`Map<kind, Character[]>`), per-obstacle models (gate, catwalk, pillar, port) are kept spare by shape
+(`obstacleKey`) once built, so a retried trench rebuilds nothing, and freed when the sector changes;
+fireballs and lasers are single instanced meshes. The camera banks into turns and shakes on
 hits and blasts. The Governor steps quality down at runtime (resolution, bloom, dust).
+
+**Build-ahead.** Nothing heavy is built on the frame it first appears. As each stage begins, `View`
+queues jobs and `sync()` runs them for up to the tier's `buildMs` a frame (at least one): the wave's
+fighters (as many of a kind as its biggest group) as the dogfight starts; surface turrets, wall guns,
+mines and every trench obstacle and the port over the approach (or as a practice trench starts); the
+next wave's planet and Death Star during the finale. Built planets and stations are kept for the last
+four sectors (`BUILT_KEEP`), so the menu's reel swaps them in. `voxelFaces` meshes over a dense typed
+grid (a 46k-voxel gate in a few ms, not tens), and the frame loop allocates nothing (poses, camera
+targets, marker colours and the dust streaks reuse their objects).
+
+**Sky cost.** The nebula sky draws after the opaque scene at the far plane (`xyww`, depth test on), so
+its fBm noise runs only on open sky, not under the plating and trench walls; the low tier uses four
+octaves (`skyOctaves`) instead of five.
+
+**Engine glow** (`engineLight`, high and mobile-high): a point light behind the ship, brighter with
+thrust, lights the plating and the trench walls round it. It is always in the scene (dark when the ship
+is hidden), like the shot lights, so no shader recompiles.
 
 **Distance fade.** The fog is near-black (the sector's ground tint x 0.12) from `FADE_NEAR` (18) to
 `FADE_FAR` (210): an enemy at the spawn distance shows at about a quarter of its brightness and
@@ -466,7 +484,8 @@ uppercase labels; hover fills gold with dark text. All of it is original styling
 
  Continue, New game, Wave select, Daily challenge, Trench practice, High scores, Medals, Hall of fame,
 How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
-camera, sound). Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores,
+aim assist, camera, graphics, sound; sound also on M and in the pause panel). Graphics (`save.quality`: auto, high, medium,
+low) is read once at boot, so changing it offers Reload now; high is the mobile-high row on touch screens. Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores,
 the day's daily-challenge best in `save.daily`, medal counts in `save.medals`) lives in `localStorage` under `tr-save`; new
 fields merge over defaults, so older saves load unchanged. The daily ghost has its own key, `tr-ghost`.
 
@@ -504,11 +523,19 @@ secrets, which the deploy workflow's build job reads (it names that environment)
 
 ## 18. Quality tiers
 
-`high`, `mobile-high`, `mid`, `low`, chosen from the GPU string, with a `?tier=` override and a runtime
-Governor that steps resolution, bloom and dust down if frames stay slow. Tiers also set the shot-light
-count (section 10).
+`high`, `mobile-high`, `mid`, `low`, chosen from the GPU string (`classifyGpu`, asserted in
+`scripts/check.ts` against real renderer strings: desktops, laptops, a Galaxy S22 / S22 Ultra on
+Adreno 730 or Xclipse 920 and any iPad at mobile-high, 2019 phones such as the Galaxy S10 at mid,
+budget phones and Intel UHD at low), with a runtime Governor that steps resolution, bloom and dust down
+if frames stay slow. The probe runs first; then `?tier=`, the Options choice (`save.quality`) or the
+classifier picks the tier (thrust-force's order), so a forced tier can't hide a missing WebGL2. Tiers
+also set the shot-light count and the engine glow (section 10), the sky's octaves, the build-ahead
+budget (`buildMs`) and the pixel budget (`maxPixels`; mobile-high 2.6 MP as in thrust-force, so a big
+iPad drops its ratio before the fill rate does). Boot steps yield a frame each (a task in a hidden tab,
+which gets no frames), and `warmup()` gives the page a breath between compiling and the first frame.
 
-**Idle** (`main.ts`, the approach of thrust-force). Phones and tablets cap rendering at `maxFps`. When
+**Idle** (`main.ts`, the approach of thrust-force). Phones and tablets cap rendering at `maxFps`, and the
+menu's attract reel drops to `idleFps` after `IDLE_AFTER` (8 s) without input. When
 nothing simulates (paused, game over, a sheet open over the menu, the menu under
 `prefers-reduced-motion`, or the menu on a touch screen with no input for `MENU_IDLE_MS`, 45 s), the
 loop keeps drawing for `SETTLE` (2 s) so effects come to rest and the game-over jingle ends, then
@@ -523,7 +550,8 @@ idle suspended. The smoke test checks that a paused run idles and that resuming 
   miss and wave-complete rules, aim assist, combo, near miss, power node, modifiers, laser heat, the
   roll, the clean-run bonus, the hunter, wave stats, the daily challenge's seeds and best, the
   fireball threat test, trench chasers, the boost and its bonus (every trench validated at the boost
-  speed), formations, medals, trench practice and the daily ghost's track). No browser needed.
+  speed), formations, medals, trench practice, the daily ghost's track, the tier table and GPU
+  classifier, and voxel meshing). No browser needed.
 - `npm run typecheck`, `npm run build`.
 - `python scripts/smoke.py`: browser smoke test on desktop and two phone layouts (Playwright), with a
   screenshot of every stage.

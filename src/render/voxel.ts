@@ -7,9 +7,9 @@
  *   Miner's characters.ts, with shape helpers added for round hulls, domes and hexagonal wing panels.
  *
  * Operations
- *   - voxelFaces(boxes): fills a voxel grid from boxes (later boxes paint over earlier ones) and
- *     returns only the faces exposed to air, split into lit and glowing sets. Each voxel gets a small
- *     brightness jitter so the cubes read individually. Pure, no DOM.
+ *   - voxelFaces(boxes): fills a dense voxel grid over the boxes' bounds (later boxes paint over
+ *     earlier ones) and returns only the faces exposed to air, split into lit and glowing sets. Each
+ *     voxel gets a small brightness jitter so the cubes read individually. Pure, no DOM.
  *   - part(boxes, offset, at, extra): one voxel part hung from a joint (at most two meshes: lit + glow).
  *   - voxelGeometry(boxes): all faces as one BufferGeometry (colours baked in, glow stays HDR), for
  *     instanced things such as fireballs and torpedoes.
@@ -86,36 +86,68 @@ const FACES = [0, 1, 2].flatMap((ax) =>
     })
 );
 
-const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
 
 export function hash(x: number, y: number, z: number) {
     const h = Math.imul(x + 101, 73856093) ^ Math.imul(y + 211, 19349663) ^ Math.imul(z + 307, 83492791);
     return ((h >>> 0) % 997) / 997;
 }
 
+const QUAD_TRIS = [0, 1, 2, 0, 2, 3];
+
 export function voxelFaces(boxes: Box[]): { solid: FaceSet; glow: FaceSet } {
-    const grid = new Map<string, { x: number; y: number; z: number; c: number; g: number }>();
-    for (const [x0, y0, z0, w, h, d, c, g = 0] of boxes)
-        for (let x = Math.floor(x0); x < Math.floor(x0) + w; x++)
-            for (let y = Math.floor(y0); y < Math.floor(y0) + h; y++)
-                for (let z = Math.floor(z0); z < Math.floor(z0) + d; z++) grid.set(key(x, y, z), { x, y, z, c, g });
     const solid: FaceSet = { pos: [], nrm: [], col: [] };
     const glow: FaceSet = { pos: [], nrm: [], col: [] };
-    const rgb = new THREE.Color();
-    for (const { x, y, z, c, g } of grid.values()) {
-        const j = 0.9 + 0.16 * hash(x, y, z);
-        rgb.setHex(c).multiplyScalar(g > 0 ? g : j);
-        const set = g > 0 ? glow : solid;
-        for (const { n, quad } of FACES) {
-            if (grid.has(key(x + n[0], y + n[1], z + n[2]))) continue;
-            for (const i of [0, 1, 2, 0, 2, 3]) {
-                const q = quad[i];
-                set.pos.push(x + q[0], y + q[1], z + q[2]);
-                set.nrm.push(n[0], n[1], n[2]);
-                set.col.push(rgb.r, rgb.g, rgb.b);
-            }
-        }
+    if (!boxes.length) return { solid, glow };
+    // A dense grid over the boxes' bounds, one cell of padding round it so neighbour probes never
+    // leave it: each cell holds 1 + the index of the last box that painted it (0 = air). A gate is
+    // ~46k voxels; a Map keyed per voxel cost tens of ms to fill and probe.
+    let lx = Infinity,
+        ly = Infinity,
+        lz = Infinity,
+        hx = -Infinity,
+        hy = -Infinity,
+        hz = -Infinity;
+    for (const [x0, y0, z0, w, h, d] of boxes) {
+        lx = Math.min(lx, Math.floor(x0));
+        ly = Math.min(ly, Math.floor(y0));
+        lz = Math.min(lz, Math.floor(z0));
+        hx = Math.max(hx, Math.floor(x0) + w);
+        hy = Math.max(hy, Math.floor(y0) + h);
+        hz = Math.max(hz, Math.floor(z0) + d);
     }
+    const ox = lx - 1,
+        oy = ly - 1,
+        oz = lz - 1;
+    const sy = hy - oy + 1,
+        sz = hz - oz + 1;
+    const grid = new Int32Array((hx - ox + 1) * sy * sz);
+    const at = (x: number, y: number, z: number) => ((x - ox) * sy + (y - oy)) * sz + (z - oz);
+    boxes.forEach(([x0, y0, z0, w, h, d], b) => {
+        for (let x = Math.floor(x0); x < Math.floor(x0) + w; x++)
+            for (let y = Math.floor(y0); y < Math.floor(y0) + h; y++)
+                for (let z = Math.floor(z0); z < Math.floor(z0) + d; z++) grid[at(x, y, z)] = b + 1;
+    });
+    const rgb = new THREE.Color();
+    for (let x = lx; x < hx; x++)
+        for (let y = ly; y < hy; y++)
+            for (let z = lz; z < hz; z++) {
+                const b = grid[at(x, y, z)] - 1;
+                if (b < 0) continue;
+                const c = boxes[b][6],
+                    g = boxes[b][7] ?? 0;
+                const j = 0.9 + 0.16 * hash(x, y, z);
+                rgb.setHex(c).multiplyScalar(g > 0 ? g : j);
+                const set = g > 0 ? glow : solid;
+                for (const { n, quad } of FACES) {
+                    if (grid[at(x + n[0], y + n[1], z + n[2])]) continue;
+                    for (const i of QUAD_TRIS) {
+                        const q = quad[i];
+                        set.pos.push(x + q[0], y + q[1], z + q[2]);
+                        set.nrm.push(n[0], n[1], n[2]);
+                        set.col.push(rgb.r, rgb.g, rgb.b);
+                    }
+                }
+            }
     return { solid, glow };
 }
 
@@ -251,11 +283,10 @@ export interface Cube {
 export function cubesMesh(cubes: Cube[], size: number, transparent = false): THREE.InstancedMesh {
     const mat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent, fog: false });
     const m = instanced(new THREE.BoxGeometry(size, size, size), mat, Math.max(1, cubes.length));
-    const d = new THREE.Object3D();
+    // Translation only (no Object3D compose): the Death Star's 4k cubes are set every wave.
+    const t = new THREE.Matrix4();
     cubes.forEach((c, i) => {
-        d.position.set(c.x * size, c.y * size, c.z * size);
-        d.updateMatrix();
-        m.setMatrixAt(i, d.matrix);
+        m.setMatrixAt(i, t.makeTranslation(c.x * size, c.y * size, c.z * size));
         m.setColorAt(i, c.c);
     });
     m.count = cubes.length;
