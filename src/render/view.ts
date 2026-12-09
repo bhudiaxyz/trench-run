@@ -86,7 +86,7 @@ import {
 } from "./models";
 import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField, WALL_FACE } from "./terrain";
 import type { TierSettings } from "./tier";
-import { REDUCED_MOTION } from "../device";
+import { REDUCED_MOTION } from "../player/device";
 import { blend, cubesMesh, disposeObject, hdr, idlePose, instanced, type Character, type Cube, type PoseState } from "./voxel";
 
 const BLOOM_STRENGTH = 0.85;
@@ -152,6 +152,8 @@ const RETICLE_GOLD = hdr(COLORS.gold, 2.4);
 const RETICLE_LOCK = hdr(COLORS.port, 2.8);
 const MARKER_WARN = hdr(COLORS.warn, 2.4);
 const MARKER_LOCK = hdr(COLORS.port, 3);
+/** The port's lock marker shows (and closes in) from this far ahead. */
+const MARKER_RANGE = 150;
 /** The engine glow: intensity at full thrust, range, and where it sits behind the ship (z). */
 const ENGINE_LIGHT = 9;
 const ENGINE_RANGE = 9;
@@ -1034,11 +1036,11 @@ export class View {
 
         // The port's lock marker: brackets that close in and turn green when the shot is lined up.
         this.portZ = portEnt && !portEnt.dead && game.stage === "trench" ? portEnt.z : null;
-        const showMarker = !!portEnt && !portEnt.dead && game.stage === "trench" && portEnt.z > -150;
+        const showMarker = !!portEnt && !portEnt.dead && game.stage === "trench" && portEnt.z > -MARKER_RANGE;
         this.portMarker.visible = showMarker;
         if (showMarker && portEnt) {
             this.portMarker.position.set(portEnt.x, portEnt.y + this.trenchY, portEnt.z + 1);
-            const near = clamp(1 - -portEnt.z / 150, 0, 1);
+            const near = clamp(1 - -portEnt.z / MARKER_RANGE, 0, 1);
             this.portMarker.scale.setScalar(1 + (1 - near) * 1.2);
             const c = game.lock ? MARKER_LOCK : MARKER_WARN;
             for (let i = this.markerMats.length - 4; i < this.markerMats.length; i++) this.markerMats[i].color.copy(c);

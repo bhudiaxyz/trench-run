@@ -23,7 +23,7 @@
 import * as THREE from "three";
 import { DOGFIGHT, SQUADRON, SURFACE, TRENCH, previewModel, type CastEntry, type PreviewId } from "./models";
 import { idlePose, type Character } from "./voxel";
-import { REDUCED_MOTION } from "../device";
+import { REDUCED_MOTION } from "../player/device";
 
 const SIZE = 192;
 const ENTRIES = new Map<string, CastEntry>([...SQUADRON, ...DOGFIGHT, ...SURFACE, ...TRENCH].map((e) => [e.id, e]));

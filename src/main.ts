@@ -62,7 +62,7 @@ import {
     unlock,
     type MusicMode,
 } from "./fx/audio";
-import { isTouch, REDUCED_MOTION } from "./device";
+import { isTouch, REDUCED_MOTION } from "./player/device";
 import { clearInput, HELP, pollPads, readInput, setPadHandler, setupInput } from "./player/input";
 import { detectTier, Governor, TIER_SETTINGS, type Tier, type TierSettings } from "./render/tier";
 import { View, type Projector } from "./render/view";

@@ -74,8 +74,8 @@ render/          three.js (reads the Game, never writes it)
   backdrop.ts    sky shader, planet, Death Star, voxel text, dust
   terrain.ts     surface and trench; preview.ts How-to turntables; tier.ts quality
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
-player/input.ts  keyboard, touch stick and buttons, gamepads
-device.ts        isTouch and REDUCED_MOTION (media queries, safe headless)
+player/          input.ts (keyboard, touch stick and buttons, gamepads), device.ts (isTouch and
+                 REDUCED_MOTION media queries, safe headless)
 ui/              hud.ts, menu.ts, screens.ts (How to play, Options, Wave select, Medals, pause),
                  feedback.ts (events to HUD), threats.ts (threat markers), targeting.ts (the trench's
                  range readout), results.ts (the wave card), scores.ts (High scores, Hall of Fame, the

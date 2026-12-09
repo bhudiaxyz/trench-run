@@ -28,7 +28,7 @@
 import nipplejs from "nipplejs";
 import { clamp } from "../core/math";
 import type { Input } from "../core/physics";
-import { isTouch } from "../device";
+import { isTouch } from "./device";
 
 type Dir = "left" | "right" | "up" | "down";
 type Btn = "fire" | "torpedo" | "boost";

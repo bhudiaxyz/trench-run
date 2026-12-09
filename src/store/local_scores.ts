@@ -24,7 +24,7 @@
  */
 import type { MedalId } from "../core/medals";
 import type { ScoreRow } from "./remote_scores";
-import { isTouch } from "../device";
+import { isTouch } from "../player/device";
 
 const KEY = "tr-save";
 
