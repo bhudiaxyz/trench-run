@@ -16,9 +16,10 @@
  *   - Writes the DOM only when a rounded value changes; no allocation per frame.
  *   - Decorative (aria-hidden): the torpedo prompt (ui/hud.ts) already announces the lock.
  *
- * See also: ui/hud.ts, core/game.ts (lock, TORP_RANGE); CONTRIBUTING.md "17. UI, menus and progress".
+ * See also: ui/hud.ts, core/game.ts (lock), core/rules.ts (TORP_RANGE); CONTRIBUTING.md "17. UI, menus and progress".
  */
-import { TORP_RANGE, type Game } from "../core/game";
+import type { Game } from "../core/game";
+import { TORP_RANGE } from "../core/rules";
 import { clamp } from "../core/math";
 
 /** The readout appears with the port this close (world units). */

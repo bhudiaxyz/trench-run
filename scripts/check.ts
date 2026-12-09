@@ -22,23 +22,8 @@
  */
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, FIRST_CHASERS, FIRST_FORMATIONS, FIRST_HUNTERS, progress } from "../src/core/difficulty.ts";
-import {
-    BOOST_POINTS,
-    CHASER_DWELL,
-    CHASER_Z,
-    COMBO_STEP,
-    COMBO_WINDOW,
-    Game,
-    HEAT_RESUME,
-    HUNTER_DWELL,
-    MAX_SHIELDS,
-    NODE_SLOW,
-    POINTS,
-    FORMATION_MIN,
-    type GameEvent,
-    type Stage,
-    type WaveStats,
-} from "../src/core/game.ts";
+import { Game } from "../src/core/game.ts";
+import { BOOST_POINTS, CHASER_DWELL, CHASER_Z, COMBO_STEP, COMBO_WINDOW, HEAT_RESUME, HUNTER_DWELL, MAX_SHIELDS, NODE_SLOW, POINTS, FORMATION_MIN, type GameEvent, type Stage, type WaveStats } from "../src/core/rules.ts";
 import { BOOST, ROLL_CD, ROLL_SECONDS, SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
 import { addLocalScore, addMedals, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local_scores.ts";
 import { ACE_SECONDS, MARKSMAN_SHOTS, medalsFor } from "../src/core/medals.ts";

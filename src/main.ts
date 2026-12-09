@@ -47,7 +47,8 @@
  */
 import "./styles.css";
 import { autopilot } from "./core/bot";
-import { Game, type GameEvent, type EventData, type Stage } from "./core/game";
+import { Game } from "./core/game";
+import type { GameEvent, EventData, Stage } from "./core/rules";
 import { applyUiColors } from "./core/palette";
 import { medalsFor } from "./core/medals";
 import { ghostAt, loadGhost, Recorder, saveGhost, type GhostTrack } from "./store/local_ghosts";

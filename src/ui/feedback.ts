@@ -16,7 +16,8 @@
  *
  * See also: ui/hud.ts, ui/results.ts, main.ts (onEvent); CONTRIBUTING.md "17. UI, menus and progress".
  */
-import { MAX_SHIELDS, type EventData, type Game, type GameEvent, type Stage } from "../core/game";
+import type { Game } from "../core/game";
+import { MAX_SHIELDS, type EventData, type GameEvent, type Stage } from "../core/rules";
 import { medalsFor } from "../core/medals";
 import { victoryLine } from "../core/names";
 import type { Projector } from "../render/view";

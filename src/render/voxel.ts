@@ -15,6 +15,8 @@
  *     instanced things such as fireballs and torpedoes.
  *   - sphereBoxes / hexPanel / mirrorX: build boxes for round hulls, TIE wing panels and left-right pairs.
  *   - to, blend, shade, hdr: easing and colour helpers; disposeObject frees a model's GPU memory.
+ *   - glowMaterials(model): its unlit glow materials (view.ts tints them); flashMats(model, k): a hit
+ *     flash on its lit materials, touched only when k changes.
  *   - instanced(geom, mat, n): an InstancedMesh that is never frustum-culled (instances spread
  *     far beyond the base geometry's bounds), for every pooled effect and cube field.
  *   - cubesMesh(cubes, size, transparent): a fixed set of coloured cubes (Cube) as one InstancedMesh,
@@ -26,7 +28,7 @@
  *     wing. view.ts turns the Imperial ships round (rotation.y = PI) so they face the player.
  *   - Glow voxels use MeshBasicMaterial with toneMapped off and an HDR colour, so bloom picks them up.
  *
- * See also: render/models.ts (the roster), render/view.ts; CONTRIBUTING.md "12. Voxel models".
+ * See also: render/models.ts (the roster), render/hazards.ts, render/view.ts; CONTRIBUTING.md "12. Voxel models".
  */
 import * as THREE from "three";
 
@@ -214,6 +216,27 @@ export const shade = (c: number, k: number) => new THREE.Color(c).multiplyScalar
 /** A colour times k: neon materials cross the bloom threshold. */
 export function hdr(hex: number, k: number) {
     return new THREE.Color(hex).multiplyScalar(k);
+}
+
+/** Every unlit (glow) material in a model, for recolouring and fades. */
+export function glowMaterials(g: THREE.Object3D): THREE.MeshBasicMaterial[] {
+    const out: THREE.MeshBasicMaterial[] = [];
+    g.traverse((n) => {
+        const m = (n as THREE.Mesh).material;
+        if (m instanceof THREE.MeshBasicMaterial) out.push(m);
+    });
+    return out;
+}
+
+/** A hit flash: briefly lift every lit material's emissive toward white (only touches materials on change). */
+const flashLast = new WeakMap<THREE.Object3D, number>();
+export function flashMats(g: THREE.Object3D, k: number) {
+    if ((flashLast.get(g) ?? 0) === k) return;
+    flashLast.set(g, k);
+    g.traverse((n) => {
+        const m = (n as THREE.Mesh).material;
+        if (m instanceof THREE.MeshStandardMaterial) m.emissive.setRGB(k, k * 0.8, k * 0.6);
+    });
 }
 
 /** Free a model's geometries and materials (models built per entity, e.g. gates). */

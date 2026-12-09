@@ -45,7 +45,7 @@
  *   - Debris: destroyed turrets, wall guns and mines throw hull chunks that bounce down the trench.
  *   - The approach bends the plating down with distance (SurfaceField.setCurve), so the station's
  *     limb curves away at first and flattens as you dive.
- *   - Trench chasers sit behind the camera (core/game.ts CHASER_Z) and get no model; the HUD marks them.
+ *   - Trench chasers sit behind the camera (core/rules.ts CHASER_Z) and get no model; the HUD marks them.
  *   - Distance fade: a near-black fog (FADE_NEAR..FADE_FAR), so the far play field is dim and
  *     brightens as it closes in; deeper (DEEP_NEAR..DEEP_FAR) over the surface and in the trench,
  *     eased between stages. The sky, planet and Death Star opt out of fog.
@@ -58,7 +58,8 @@
  *   - No allocation per frame: poses, the camera's targets, the seen-set and marker colours are reused.
  *   - Render interpolation: every entity keeps its previous tick position; the view blends by game.alpha.
  *
- * See also: render/models.ts, render/backdrop.ts, render/terrain.ts, fx/effects.ts, core/game.ts;
+ * See also: render/models.ts, render/hazards.ts, render/backdrop.ts, render/deathstar.ts, render/terrain.ts,
+ * fx/effects.ts, core/game.ts, core/rules.ts;
  * CONTRIBUTING.md "10. Rendering".
  */
 import * as THREE from "three";
@@ -66,28 +67,20 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, isEnemy, type Ent, type EntKind, type EventData, type Game, type GameEvent, type Stage } from "../core/game";
+import type { Game } from "../core/game";
+import { APPROACH_SECONDS, BOOM_HOLD, BOOM_SECONDS, blocks, isEnemy, type Ent, type EntKind, type EventData, type GameEvent, type Stage } from "../core/rules";
 import { clamp, lerp, smooth } from "../core/math";
 import { COLORS, sectorFor, type Sector } from "../core/palette";
 import { ROLL_SECONDS, SHIP_R, VMAX_X, VMAX_Y } from "../core/physics";
 import { Effects } from "../fx/effects";
-import { DeathStar, DustField, SpaceSky, VoxelPlanet, VoxelText } from "./backdrop";
-import {
-    catwalkModel,
-    fireballGeometry,
-    gateModel,
-    glowMaterials,
-    MODELS,
-    pillarModel,
-    portModel,
-    torpedoGeometry,
-    xwingModel,
-    type ModelId,
-} from "./models";
+import { DustField, SpaceSky, VoxelPlanet, VoxelText } from "./backdrop";
+import { DeathStar } from "./deathstar";
+import { catwalkModel, fireballGeometry, gateModel, pillarModel, portModel, torpedoGeometry } from "./hazards";
+import { MODELS, xwingModel, type ModelId } from "./models";
 import { SurfaceField, TRENCH_DEPTH, TRENCH_SLOT, TrenchField, WALL_FACE } from "./terrain";
 import type { TierSettings } from "./tier";
 import { REDUCED_MOTION } from "../player/device";
-import { blend, cubesMesh, disposeObject, hdr, idlePose, instanced, type Character, type Cube, type PoseState } from "./voxel";
+import { blend, cubesMesh, disposeObject, glowMaterials, hdr, idlePose, instanced, type Character, type Cube, type PoseState } from "./voxel";
 
 const BLOOM_STRENGTH = 0.85;
 /** A craft's death briefly lifts the bloom by up to this, decaying at PUNCH_DECAY per second. */

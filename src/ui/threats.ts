@@ -17,7 +17,8 @@
  *
  * See also: core/game.ts (onCourse), render/view.ts (project), ui/hud.ts; CONTRIBUTING.md "17. UI, menus and progress".
  */
-import { isAttacking, isEnemy, type Game } from "../core/game";
+import type { Game } from "../core/game";
+import { isAttacking, isEnemy } from "../core/rules";
 import type { Projector, ScreenPoint } from "../render/view";
 
 type Mark = "fire" | "hunter" | "edge" | "edge-fire" | "rear" | "rear-hot" | "";

@@ -25,7 +25,7 @@
  *   - Before unlock() every call is a silent no-op (browsers block audio until a gesture).
  *   - Timing uses the audio clock, so the beat stays steady when frames hitch.
  *
- * See also: main.ts (event routing), core/game.ts (GameEvent); CONTRIBUTING.md "16. Audio".
+ * See also: main.ts (event routing), core/rules.ts (GameEvent); CONTRIBUTING.md "16. Audio".
  */
 import { clamp } from "../core/math";
 

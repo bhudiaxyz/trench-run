@@ -25,7 +25,8 @@
  * See also: main.ts, index.html (#hud), styles.css; CONTRIBUTING.md "17. UI, menus and progress".
  */
 import { clamp } from "../core/math";
-import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Game, type Stage } from "../core/game";
+import type { Game } from "../core/game";
+import { APPROACH_SECONDS, MAX_SHIELDS, TRENCH_ENTRY, type Stage } from "../core/rules";
 
 /** Scores are shown zero-padded to this many digits (HUD, the menu's best). */
 export const SCORE_DIGITS = 7;
@@ -101,7 +102,7 @@ export function drawHud(g: Game, best: number) {
     cls("hud", "low-shield", g.shields <= 1 && g.phase === "play");
     cls("hud", "no-shield", g.shields === 0 && g.phase === "play");
 
-    // Laser heat (core/game.ts HEAT_*): a bar, red and blinking while the guns are locked.
+    // Laser heat (core/rules.ts HEAT_*): a bar, red and blinking while the guns are locked.
     const heat = `${Math.round(g.heat * 50) * 2}%`;
     if (last.get("heat") !== heat) {
         last.set("heat", heat);

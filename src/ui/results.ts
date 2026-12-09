@@ -14,7 +14,7 @@
  *   - The card is a status region, so screen readers read it once as it appears.
  *   - Text is set with textContent only.
  *
- * See also: core/game.ts (WaveStats), main.ts (event routing), styles.css (.results); CONTRIBUTING.md
+ * See also: core/rules.ts (WaveStats), main.ts (event routing), styles.css (.results); CONTRIBUTING.md
  * "17. UI, menus and progress".
  */
 import type { Game } from "../core/game";

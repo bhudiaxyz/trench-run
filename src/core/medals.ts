@@ -13,9 +13,9 @@
  * Highlights
  *   - Pure, no DOM: scripts/check.ts asserts each rule.
  *
- * See also: core/game.ts (WaveStats), ui/results.ts, ui/screens.ts (medalsSheet), store/local_scores.ts.
+ * See also: core/rules.ts (WaveStats), ui/results.ts, ui/screens.ts (medalsSheet), store/local_scores.ts.
  */
-import type { WaveStats } from "./game";
+import type { WaveStats } from "./rules";
 
 export type MedalId = "untouched" | "marksman" | "ace" | "force" | "leader";
 

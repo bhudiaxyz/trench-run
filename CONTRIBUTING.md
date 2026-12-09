@@ -60,6 +60,7 @@ browser, with no Lucasfilm assets.
 ```
 core/    pure rules, no DOM, no three.js (runs headless under Node)
   game.ts        the simulation: stages, entities, collisions, shields, scoring, events
+  rules.ts       the shared types (Stage, Ent, GameEvent, WaveStats), timings, POINTS and tuning
   medals.ts      per-wave medals from the wave's stats
   physics.ts     fixed tick, ship movement, flight bounds, the roll and the boost
   difficulty.ts  per-wave knobs in bands
@@ -70,8 +71,9 @@ core/    pure rules, no DOM, no three.js (runs headless under Node)
 world/waves.ts   procedural generation and the trench validator
 render/          three.js (reads the Game, never writes it)
   view.ts        scene orchestration, cameras, pooling, effects hookup
-  voxel.ts       the voxel mesher, rig helpers, instanced() and cubesMesh(); models.ts the roster
-  backdrop.ts    sky shader, planet, Death Star, voxel text, dust
+  voxel.ts       the voxel mesher, rig helpers, material helpers, instanced() and cubesMesh()
+  models.ts      the roster (craft) and MODELS registry; hazards.ts turrets, pickup, shots, obstacles
+  backdrop.ts    sky shader, planet, voxel text, dust; deathstar.ts the station and its explosion
   terrain.ts     surface and trench; preview.ts How-to turntables; tier.ts quality
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
 player/          input.ts (keyboard, touch stick and buttons, gamepads), device.ts (isTouch and
@@ -178,7 +180,7 @@ The validator is unaffected (they are not obstacles).
 
 ## 8. Game rules
 
-See `core/game.ts` for the full header. Highlights: six shields, 1.5 s of grace after a hit; lasers
+See `core/game.ts` for the full header (its types and constants are in `core/rules.ts`). Highlights: six shields, 1.5 s of grace after a hit; lasers
 are spent on hit and stopped by bars, gates and pillars; fireballs are shootable (33 points); the
 torpedo magnetises toward the port if you fired lined up, and hits within `PORT_TOL`; a missed
 torpedo or flying past the port costs a shield and restarts the trench; a hit at zero shields
@@ -361,7 +363,8 @@ red and orange; Imperial cold grey with red or cyan lenses.
 
 ## 12. Voxel models
 
-`render/models.ts` is the roster, built from `render/voxel.ts` boxes. The Imperial fighters' hulls
+`render/models.ts` is the roster, built from `render/voxel.ts` boxes; `render/hazards.ts` holds the
+turrets, the shield cell, the projectiles and the trench obstacles. The Imperial fighters' hulls
 are drawn at `IMPERIAL_K` (1.527, 15% brighter on screen) so they read against the dull backdrop. Ships are authored facing -z
 and the Imperials are turned round in the view. Rigs: the X-wing's four S-foils open and close, its engine
 flames flicker, the pilot's head turns into the bank and the astromech's dome swings; towers rise and

@@ -30,7 +30,7 @@
  *   - Read-only state for the view: ents, ship, stage, stageT, shields, score, entryZ, scroll, alpha,
  *     heat, overheated, stats, boosting.
  *   - onCourse(e): a fireball that will cross the ship's plane where the ship is now (threat markers).
- *   - isEnemy(kind) / isAttacking(e): the four fighter kinds; a live fighter still closing or attacking.
+ *   - Types, timings, scoring and the constants named below live in core/rules.ts.
  *
  *   Beyond the 1983 rules:
  *     combo     Quick kills chain (COMBO_WINDOW); every COMBO_STEP kills raise a score multiplier,
@@ -68,214 +68,61 @@
  *     negative z. Every entity keeps its previous tick position (px, py, pz) for render interpolation.
  *   - Gameplay randomness comes from a seeded generator, so a wave plays out the same in tests.
  *
- * See also: core/physics.ts, world/waves.ts, core/bot.ts, render/view.ts; CONTRIBUTING.md "8. Game rules".
+ * See also: core/rules.ts, core/physics.ts, world/waves.ts, core/bot.ts, render/view.ts; CONTRIBUTING.md "8. Game rules".
  */
 import { progress } from "./difficulty";
 import { sectorFor, type Sector } from "./palette";
 import { BOOST, BOUNDS, newShip, SHIP_R, stepShip, TICK, type Input, type Ship } from "./physics";
 import { BAR_H, LOCK_ALIGN, PORT_TOL, waveFor, type EnemyKind, type Wave } from "../world/waves";
 import { clamp, rng } from "./math";
+import {
+    APPROACH_SECONDS,
+    ASSIST_CONE,
+    blocks,
+    BOOM_HOLD,
+    BOOM_SECONDS,
+    BOOST_POINTS,
+    BUNKER_H,
+    CHASER_DWELL,
+    CHASER_Z,
+    COMBO_MAX,
+    COMBO_STEP,
+    COMBO_WINDOW,
+    DEAD_PAUSE,
+    FORMATION_MIN,
+    HEAT_ASSIST,
+    HEAT_COOL,
+    HEAT_RESUME,
+    HEAT_SHOT,
+    HUNTER_DWELL,
+    HUNTER_IGNORED,
+    isEnemy,
+    MAX_SHIELDS,
+    MISS_SECONDS,
+    NEAR_MARGIN,
+    NODE_H,
+    NODE_SLOW,
+    PICKUP_R,
+    PICKUP_SPEED,
+    POINTS,
+    START_SHIELDS,
+    TORP_RANGE,
+    TOWER_H,
+    TRENCH_ENTRY,
+    type Ent,
+    type EntKind,
+    type EventData,
+    type GameEvent,
+    type GameOpts,
+    type Phase,
+    type Stage,
+    type WaveStats,
+} from "./rules";
 
-export type Stage = "space" | "approach" | "surface" | "trench" | "miss" | "boom";
-export type Phase = "play" | "dead" | "over";
-export type EntKind =
-    | EnemyKind
-    | "fireball"
-    | "laser"
-    | "torpedo"
-    | "bunker"
-    | "tower"
-    | "node"
-    | "wallgun"
-    | "catwalk"
-    | "gate"
-    | "pillar"
-    | "mine"
-    | "port"
-    | "pickup";
-
-export type GameEvent =
-    | "laser"
-    | "torpedo"
-    | "fireball"
-    | "pop"
-    | "kill"
-    | "hit"
-    | "spark"
-    | "shield"
-    | "lock"
-    | "stage"
-    | "port"
-    | "miss"
-    | "force"
-    | "bonus"
-    | "clear"
-    | "die"
-    | "over"
-    | "combo"
-    | "near"
-    | "impact"
-    | "hurt"
-    | "overheat"
-    | "roll"
-    | "clean"
-    | "hunter"
-    | "chaser"
-    | "formation"
-    | "speed";
-
-export interface EventData {
-    x: number;
-    y: number;
-    z: number;
-    kind?: EntKind;
-    value?: number;
-    stage?: Stage;
-}
-
-export interface Ent {
-    id: number;
-    kind: EntKind;
-    x: number;
-    y: number;
-    z: number;
-    px: number;
-    py: number;
-    pz: number;
-    vx: number;
-    vy: number;
-    vz: number;
-    hp: number;
-    r: number;
-    t: number;
-    /** Enemy behaviour: 0 closing in, 1 attacking, 2 passing the ship, 3 retreating. */
-    mode: number;
-    /** Anchor the enemy weaves around. */
-    ax: number;
-    ay: number;
-    ph: number;
-    cool: number;
-    dwell: number;
-    /** Obstacle shape: window / width and height (see world/waves.ts TrenchItem). */
-    w: number;
-    h: number;
-    /** Ground turrets: how far risen (0..1). Mines etc. unused. */
-    rise: number;
-    /** Seconds of hit flash left. */
-    flash: number;
-    /** Torpedo only: it has a lock on the port. */
-    locked: boolean;
-    dead: boolean;
-    /** Laser hits taken without being destroyed (the view smokes damaged craft). */
-    hits: number;
-    /** A hunter: the dogfight's lone fast TIE (see the header). */
-    hunter: boolean;
-    /** The formation (spawn group) a fighter flies in, or 0. */
-    group: number;
-}
-
-/** One wave's numbers, for the wave-complete card. */
-export interface WaveStats {
-    /** Bolts fired, and bolts that hit something destructible. */
-    shots: number;
-    hits: number;
-    kills: number;
-    near: number;
-    bestCombo: number;
-    shieldsLost: number;
-    /** The run's score when the wave began. */
-    start: number;
-    /** Formations downed whole, the Force bonus taken, and the seconds from the hunter's arrival to
-     *  its kill (-1: not killed). core/medals.ts reads these. */
-    formations: number;
-    force: boolean;
-    hunterKill: number;
-}
-
-export interface GameOpts {
-    demo?: boolean;
-    god?: boolean;
-    stage?: Stage;
-    /** Aim assist strength, 0..1 (on by default for touch screens). */
-    assist?: number;
-    /** A touch screen: faster-answering flight. */
-    touch?: boolean;
-    /** Wave seed salt: 0 the campaign, dailySalt() the daily challenge. */
-    salt?: number;
-    /** Trench practice: no shield is ever lost, and each port hit repeats the wave's trench. */
-    practice?: boolean;
-}
-
-export const MAX_SHIELDS = 6;
-export const START_SHIELDS = 6;
-export const APPROACH_SECONDS = 5.2;
-/** The finale, long enough to savour (the view's explosion timeline is scaled to it). */
-export const BOOM_SECONDS = 7.6;
-/** A quiet beat after the Death Star has gone (the "clear" event, the wave bonus) before the next wave. */
-export const BOOM_HOLD = 2.8;
-export const MISS_SECONDS = 2.2;
-export const DEAD_PAUSE = 2.4;
-export const TRENCH_ENTRY = 125;
-export const TORP_RANGE = 115;
-export const TOWER_H = 6.2;
-export const BUNKER_H = 1.8;
-export const NODE_H = 3.2;
-/** The trench's speed once the wave's power node is destroyed. */
-export const NODE_SLOW = 0.85;
-/** Seconds a kill keeps the chain alive; every COMBO_STEP kills in a chain raise the multiplier, to COMBO_MAX. */
-export const COMBO_WINDOW = 2.5;
-export const COMBO_STEP = 3;
-export const COMBO_MAX = 4;
-/** Clearance (beyond the hit test) within which passing a trench obstacle is a near miss. */
-export const NEAR_MARGIN = 0.9;
-/** Shield cells: their pickup radius, and how fast they drift in (units per second). */
-export const PICKUP_R = 1.2;
-export const PICKUP_SPEED = 30;
-/** Aim assist cone: a target within this slope of the ship's line (|dx| / distance) draws the lasers. */
-export const ASSIST_CONE = 0.09;
-export const POINTS = {
-    tie: 1000,
-    interceptor: 1500,
-    bomber: 2000,
-    vader: 5000,
-    fireball: 33,
-    bunker: 250,
-    tower: 500,
-    node: 1500,
-    near: 100,
-    wallgun: 200,
-    mine: 150,
-    port: 25000,
-    force: 10000,
-    turrets: 10000,
-    wave: 2500,
-    /** A shield cell collected with the shields already full. */
-    pickup: 2500,
-    /** A trench run without losing a shield. */
-    clean: 5000,
-    hunter: 4000,
-    /** A formation downed whole, per fighter in it. */
-    formation: 750,
-};
-/** Each second the trench is boosted (core/physics.ts BOOST) scores this with the port hit. */
-export const BOOST_POINTS = 600;
-/** Groups of at least this many fighters are formations. */
-export const FORMATION_MIN = 3;
-/** Trench chasers: how far behind the ship they sit (behind the camera; inside the cull line at 14),
- *  how long they stay, their shot speed and the seconds between each one's shots. */
-export const CHASER_Z = 13;
-export const CHASER_DWELL = 9;
+/** Trench chasers' shot speed and the seconds between each one's shots. */
 const CHASER_SHOT = 26;
 const CHASER_FIRE = 1.7;
-/** Laser heat: per volley (times HEAT_ASSIST with aim assist on), cooling per second, and where
- *  overheated guns come back. Holding fire without assist overheats in about three seconds. */
-export const HEAT_SHOT = 0.12;
-export const HEAT_ASSIST = 0.6;
-export const HEAT_COOL = 0.55;
-export const HEAT_RESUME = 0.45;
-/** Seconds a hunter stays (each second off your sights counts HUNTER_IGNORED times), its speed and hit points. */
-export const HUNTER_DWELL = 8;
-export const HUNTER_IGNORED = 2;
+/** A hunter's speed and hit points. */
 const HUNTER_SPEED = 1.35;
 const HUNTER_HP = 2;
 /** The hunter counts as in your sights inside this box round the ship's line, and jinks away at HUNTER_JINK. */
@@ -306,21 +153,11 @@ const SPEC: Record<EnemyKind, { hp: number; r: number; hold: number; fire: numbe
     vader: { hp: 4, r: 1.9, hold: -28, fire: 0.5, dwell: 9 },
 };
 
-export const isEnemy = (k: EntKind): k is EnemyKind => k === "tie" || k === "interceptor" || k === "bomber" || k === "vader";
-/** A live fighter still closing in or attacking (Ent.mode 0 or 1), not passing or retreating. */
-export const isAttacking = (e: Ent) => isEnemy(e.kind) && !e.dead && e.mode < 2;
 const isObstacle = (k: EntKind) => k === "catwalk" || k === "gate" || k === "pillar";
 const isGround = (k: EntKind) => k === "tower" || k === "bunker" || k === "node";
 /** What aim assist may lock onto. */
 const isTarget = (k: EntKind) => isEnemy(k) || isGround(k) || k === "wallgun" || k === "mine";
 
-/** Does an obstacle block a ship (or shot) of radius r centred at (x, y)? */
-export function blocks(e: Ent, x: number, y: number, r: number): boolean {
-    if (e.kind === "catwalk") return y + r > e.y && y - r < e.y + BAR_H;
-    if (e.kind === "pillar") return Math.abs(x - e.x) < e.w / 2 + r;
-    if (e.kind === "gate") return Math.abs(x - e.x) > e.w / 2 - r || Math.abs(y - e.y) > e.h / 2 - r;
-    return false;
-}
 
 export class Game {
     readonly demo: boolean;

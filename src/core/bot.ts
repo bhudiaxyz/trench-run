@@ -15,7 +15,8 @@
  * See also: core/game.ts, main.ts (attract), scripts/check.ts.
  */
 import { BAR_H } from "../world/waves";
-import { blocks, isEnemy, NODE_H, TOWER_H, type Ent, type Game } from "./game";
+import type { Game } from "./game";
+import { blocks, isEnemy, NODE_H, TOWER_H, type Ent } from "./rules";
 import type { Input } from "./physics";
 import { clamp } from "./math";
 
@@ -27,7 +28,7 @@ export function autopilot(g: Game): Input {
     const s = g.ship;
     let tx = 0,
         ty = 4;
-    // Ease off the trigger before the guns overheat (core/game.ts HEAT_*), as a player would.
+    // Ease off the trigger before the guns overheat (core/rules.ts HEAT_*), as a player would.
     let fire = g.heat < BOT_HEAT;
     let torpedo = false;
     const ahead = (lo: number, hi: number) => g.ents.filter((e) => !e.dead && e.z > lo && e.z < hi);
