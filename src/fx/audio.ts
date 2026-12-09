@@ -18,6 +18,7 @@
  *     raises the tempo; main.ts drives it from how few shields are left.
  *   - setEngine(level): the engine hum's pitch and volume follow the world's speed.
  *   - toggleMute() / isMuted(): master on / off, persisted in localStorage 'tr-muted'.
+ *   - toggleMusic() / isMusicOn(): the soundtrack alone (the music bus), persisted in 'tr-music'.
  *   - suspendAudio(): called while paused with nothing moving.
  *
  * Highlights
@@ -145,6 +146,8 @@ let musicBus: GainNode;
 let noiseBuf: AudioBuffer;
 let engine: OscillatorGain | null = null;
 let muted = localStorage.getItem("tr-muted") === "1";
+let music = localStorage.getItem("tr-music") !== "0";
+const MUSIC_VOL = 0.3;
 let intensity = 0;
 let nextNote = 0;
 let step = 0;
@@ -163,7 +166,7 @@ export function unlock() {
     master.connect(ctx.destination);
     sfxBus = ctx.createGain();
     musicBus = ctx.createGain();
-    musicBus.gain.value = 0.3;
+    musicBus.gain.value = music ? MUSIC_VOL : 0;
     sfxBus.connect(master);
     musicBus.connect(master);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
@@ -193,6 +196,15 @@ export function toggleMute() {
 }
 
 export const isMuted = () => muted;
+
+export function toggleMusic() {
+    music = !music;
+    localStorage.setItem("tr-music", music ? "1" : "0");
+    if (ctx) musicBus.gain.value = music ? MUSIC_VOL : 0;
+    return music;
+}
+
+export const isMusicOn = () => music;
 
 /** Suspends a running context; true if it was running (so an idle loop knows to resume it). */
 export function suspendAudio(): boolean {
@@ -257,7 +269,10 @@ function noise(dur: number, vol: number, cutoff: number, at = 0, bus = sfxBus) {
 }
 
 function schedule() {
-    if (!ctx || ctx.state !== "running" || muted) return;
+    if (!ctx || ctx.state !== "running") return;
+    // Silent: play nothing but keep the clock current, so turning sound back on doesn't fire every
+    // missed note at once.
+    if (muted || !music) return void (nextNote = ctx.currentTime + 0.05);
     const tr = TRACKS[mode];
     const note = 60 / (tr.bpm * (1 + 0.28 * intensity)) / tr.div;
     while (nextNote < ctx.currentTime + 0.12) {

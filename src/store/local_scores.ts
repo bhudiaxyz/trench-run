@@ -45,6 +45,10 @@ export interface Save {
     assist: boolean;
     /** Graphics quality (read once at boot: a change applies on reload). */
     quality: Quality;
+    /** Touch: the joystick on the right and the fire buttons on the left (styles.css body.lefty). */
+    lefty: boolean;
+    /** Touch: buzz on hits, close calls and the Death Star's end (ui/feedback.ts). */
+    vibrate: boolean;
     /** The last name signed on a high-score table. */
     name: string;
     /** This device's high scores, best first: the same rows as the Hall of Fame's. */
@@ -69,6 +73,8 @@ function load(): Save {
         camera: "chase",
         assist: isTouch,
         quality: "auto",
+        lefty: false,
+        vibrate: true,
         name: "",
         scores: [],
         daily: { day: 0, best: 0 },
@@ -121,7 +127,7 @@ export function markHelpSeen() {
     write();
 }
 
-export function setOption<K extends "autofire" | "camera" | "assist" | "quality" | "name">(key: K, value: Save[K]) {
+export function setOption<K extends "autofire" | "camera" | "assist" | "quality" | "lefty" | "vibrate" | "name">(key: K, value: Save[K]) {
     save[key] = value;
     write();
 }

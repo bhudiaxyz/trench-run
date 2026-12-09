@@ -17,7 +17,7 @@
  *     flies today's layouts from wave 1 (salt = dailySalt(), best kept per day), racing the day's best
  *     run as a ghost (store/local_ghosts.ts); Trench practice flies a reached wave's trench over and over,
  *     with nothing recorded; Medals lists the medals earned (core/medals.ts).
- *   - Screens (How to play, Options, Wave select, the pause panel): ui/screens.ts. High scores, Hall
+ *   - Screens (How to play, Wave select, the pause panel): ui/screens.ts; Options: ui/options.ts. High scores, Hall
  *     of fame and the game-over name prompt: ui/scores.ts.
  *   - onEvent(e, d): Game events -> sfx, the view's effects, ui/feedback.ts (HUD messages, floating
  *     scores, the wave-complete card), hit-stop, medals and progress saves, game over (a new daily
@@ -69,7 +69,8 @@ import { View, type Projector } from "./render/view";
 import { drawHud, message, scoreText } from "./ui/hud";
 import { feedback } from "./ui/feedback";
 import { hideResults } from "./ui/results";
-import { howTo, medalsSheet, options, pausePanel, waveFacts, waveSelect } from "./ui/screens";
+import { howTo, medalsSheet, pausePanel, waveFacts, waveSelect } from "./ui/screens";
+import { applyLefty, options, redrawOptions } from "./ui/options";
 import { drawTargeting, hideTargeting } from "./ui/targeting";
 import { clearThreats, drawThreats } from "./ui/threats";
 import { hallOfFame, highScores, offerScore } from "./ui/scores";
@@ -440,6 +441,7 @@ function wireEvents() {
         }
         if (e.code === "KeyM") {
             toggleMute();
+            if (redrawOptions()) return;
             if (game && paused) showPause($("#pause").dataset.kind as "pause" | "over");
             else if (!game && !sheetOpen()) showMenu();
         }
@@ -481,6 +483,7 @@ function wireEvents() {
 }
 
 applyUiColors();
+applyLefty();
 setupInput();
 wireEvents();
 startup().catch((err) => {

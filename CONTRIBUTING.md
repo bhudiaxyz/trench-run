@@ -76,7 +76,7 @@ render/          three.js (reads the Game, never writes it)
 fx/              effects.ts (voxel explosions), audio.ts (WebAudio synth)
 player/          input.ts (keyboard, touch stick and buttons, gamepads), device.ts (isTouch and
                  REDUCED_MOTION media queries, safe headless)
-ui/              hud.ts, menu.ts, screens.ts (How to play, Options, Wave select, Medals, pause),
+ui/              hud.ts, menu.ts, screens.ts (How to play, Wave select, Medals, pause), options.ts,
                  feedback.ts (events to HUD), threats.ts (threat markers), targeting.ts (the trench's
                  range readout), results.ts (the wave card), scores.ts (High scores, Hall of Fame, the
                  name prompt)
@@ -484,8 +484,12 @@ buttons, panels and the wave card are square black glass edged in thin gold rule
 uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
 
  Continue, New game, Wave select, Daily challenge, Trench practice, High scores, Medals, Hall of fame,
-How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (auto-fire,
-aim assist, camera, graphics, sound; sound also on M and in the pause panel). Graphics (`save.quality`: auto, high, medium,
+How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (`ui/options.ts`:
+sound, music, auto-fire, aim assist, camera, graphics; on touch screens the joystick side and vibration;
+sound also on M and in the pause panel). A press redraws the sheet with focus kept on that button. Joystick: right
+(`save.lefty`) sets `body.lefty`, which mirrors the stick and the fire, torpedo and boost buttons; each button's
+`--x` is its offset from its own edge, so both sides share one set of offsets. Vibration (`save.vibrate`) shows only
+where `navigator.vibrate` exists (not iPhone Safari). Music has its own key, `tr-music`, beside `tr-muted`. Graphics (`save.quality`: auto, high, medium,
 low) is read once at boot, so changing it offers Reload now; high is the mobile-high row on touch screens. Pause, game over, a wave title card. Progress (best score, deepest wave, options, this device's High scores,
 the day's daily-challenge best in `save.daily`, medal counts in `save.medals`) lives in `localStorage` under `tr-save`; new
 fields merge over defaults, so older saves load unchanged. The daily ghost has its own key, `tr-ghost`.
@@ -500,7 +504,7 @@ offset from your line as a small square to centre; it turns green on a lock. The
 sit beside the torpedo prompt.
 The wave-complete card (`ui/results.ts`, a status region) shows the wave's stats through the
 `BOOM_HOLD` pause and hides as the next wave starts. Game events reach the HUD through
-`ui/feedback.ts`, and the sheets and pause panel live in `ui/screens.ts`, so `main.ts` keeps only
+`ui/feedback.ts`, the sheets and pause panel live in `ui/screens.ts` and Options in `ui/options.ts`, so `main.ts` keeps only
 the run's state and flow.
 
 **Two score tables.** High scores is this device's top ten (`save.scores`, the same row shape as the

@@ -22,6 +22,10 @@ import { victoryLine } from "../core/names";
 import type { Projector } from "../render/view";
 import { cheer, flash, floater, message } from "./hud";
 import { showResults } from "./results";
+import { save } from "../store/local_scores";
+
+/** Vibration, unless Options turned it off. */
+const buzz = (pattern: number | number[]) => save.vibrate && navigator.vibrate?.(pattern);
 
 const STAGE_BANNER: Partial<Record<Stage, string>> = {
     surface: "Death Star surface",
@@ -47,17 +51,17 @@ export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector
         flash("bonus");
     } else if (e === "hit") {
         flash("hit");
-        navigator.vibrate?.(90);
+        buzz(90);
     } else if (e === "combo") {
         atShip(`Combo ×${d.value}`, "combo");
     } else if (e === "near") {
         atShip(`Close call +${d.value}`, "small");
-        navigator.vibrate?.(20);
+        buzz(20);
     } else if (e === "port") {
         cheer(victoryLine(g.n));
         message("The Death Star is destroyed");
         flash("boom");
-        navigator.vibrate?.([60, 40, 120]);
+        buzz([60, 40, 120]);
     } else if (e === "force") {
         message(`You used the Force +${d.value}`, 2800);
     } else if (e === "clean") {
@@ -66,20 +70,20 @@ export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector
         showResults(g, d.value ?? 0, medalsFor(g.stats));
     } else if (e === "shield") {
         message(d.kind === "pickup" ? "Shield cell: +1 shield" : g.shields >= MAX_SHIELDS ? "Shields full" : "Bonus shield");
-        if (d.kind === "pickup") navigator.vibrate?.(40);
+        if (d.kind === "pickup") buzz(40);
     } else if (e === "miss") {
         message(d.value ? "You flew past the port" : "Torpedo hit the wall");
         flash("hit");
     } else if (e === "die") {
         flash("hit");
-        navigator.vibrate?.(160);
+        buzz(160);
     } else if (e === "overheat") {
         message("Guns overheated", 1200);
     } else if (e === "hunter") {
         message("A hunter: chase it down before it gets away", 2400);
     } else if (e === "chaser") {
         message(d.value ? "Fighters on your tail: jink or roll" : "The chasers broke off", 2200);
-        if (d.value) navigator.vibrate?.(30);
+        if (d.value) buzz(30);
     } else if (e === "formation") {
         at(`Formation +${d.value}`, "combo", 1.6);
     } else if (e === "speed") {

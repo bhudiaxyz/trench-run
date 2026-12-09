@@ -376,6 +376,20 @@ kbd {
         font-size: calc(var(--btn) * 0.36);
         touch-action: none;
     }
+    /* Fire, torpedo and boost sit --x in from the right edge; Options → Joystick: right mirrors them
+       (body.lefty). The gutters are equal in landscape, so nothing else moves. */
+    #touch [data-k] {
+        --x: 14px;
+        right: calc(var(--x) + env(safe-area-inset-right));
+    }
+    body.lefty #touch [data-k] {
+        right: auto;
+        left: calc(var(--x) + env(safe-area-inset-left));
+    }
+    body.lefty #t-stick {
+        left: auto;
+        right: calc(14px + env(safe-area-inset-right));
+    }
     #touch button.on {
         background: color-mix(in srgb, var(--accent) 45%, transparent);
         border-color: var(--accent);
@@ -410,7 +424,6 @@ kbd {
         height: var(--pad);
     }
     #touch [data-k="fire"] {
-        right: calc(14px + env(safe-area-inset-right));
         width: calc(var(--btn) * 1.2);
     }
     #t-pause {
@@ -432,10 +445,10 @@ kbd {
         --strip: calc(var(--pad) + 28px + var(--safe-b));
     }
     #touch [data-k="torpedo"] {
-        right: calc(14px + var(--btn) * 1.2 + 16px + env(safe-area-inset-right));
+        --x: calc(14px + var(--btn) * 1.2 + 16px);
     }
     #touch [data-k="boost"] {
-        right: calc(14px + var(--btn) * 1.2 + 16px + var(--btn) * 0.115 + env(safe-area-inset-right));
+        --x: calc(14px + var(--btn) * 1.2 + 16px + var(--btn) * 0.115);
     }
     .h-bottom {
         flex-wrap: wrap;
@@ -458,11 +471,11 @@ kbd {
         --side-r: var(--side-l);
     }
     #touch [data-k="torpedo"] {
-        right: calc(14px + var(--btn) * 0.175 + env(safe-area-inset-right));
+        --x: calc(14px + var(--btn) * 0.175);
         bottom: calc(14px + var(--btn) * 1.2 + 14px + var(--safe-b));
     }
     #touch [data-k="boost"] {
-        right: calc(14px + var(--btn) * 0.29 + env(safe-area-inset-right));
+        --x: calc(14px + var(--btn) * 0.29);
         bottom: calc(14px + var(--btn) * 2.05 + 26px + var(--safe-b));
     }
     .h-bottom {
@@ -885,7 +898,9 @@ body.playing #boot {
     position: fixed;
     inset: 0;
     display: none;
-    place-items: center;
+    /* Start-aligned with auto margins on the panel: centred when it fits, scrollable from its top
+       when it doesn't (plain centring cut the top off on landscape phones). */
+    place-items: start center;
     background: color-mix(in srgb, var(--bg) 70%, transparent);
     padding: 16px;
     overflow-y: auto;
@@ -895,6 +910,7 @@ body.playing #boot {
 }
 .panel {
     width: min(520px, 100%);
+    margin-block: auto;
     padding: 22px;
     border-radius: 0;
     background: color-mix(in srgb, #000 88%, var(--bg));
@@ -950,6 +966,24 @@ body.playing #boot {
 .panel nav button:focus-visible {
     background: var(--gold);
     color: #0a0a0a;
+}
+/* Short screens (landscape phones): wider panels, buttons in two columns, so Options fits. */
+@media (max-height: 560px) {
+    .panel {
+        width: min(720px, 100%);
+        padding: 14px 18px;
+    }
+    .panel h2 {
+        margin-bottom: 6px;
+    }
+    .panel nav {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+    }
+    .panel nav button {
+        min-height: 40px;
+    }
 }
 #pause[data-kind="over"] .controls {
     display: none;

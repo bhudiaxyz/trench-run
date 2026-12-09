@@ -1,6 +1,6 @@
 /**
- * Screens — the sheets and panels around a run: How to play, Options, Wave select (also for Trench
- * practice), Medals, and the pause / game-over panel.
+ * Screens — the sheets and panels around a run: How to play, Wave select (also for Trench practice),
+ * Medals, and the pause / game-over panel. Options is ui/options.ts.
  *
  * Purpose
  *   The menus' content and layout, kept out of main.ts. Each screen takes callbacks for whatever it
@@ -8,9 +8,6 @@
  *
  * Operations
  *   - howTo(then?): the How to play sheet with its turntable previews; Start / Back runs `then`.
- *   - options(then?, onAssist?): Auto-fire, Aim assist, Camera, Graphics, Sound. onAssist applies the new
- *     aim assist to a run in progress. Graphics (auto, high, medium, low) is read at boot, so a change
- *     offers Reload now.
  *   - waveSelect(start, title?): every wave reached so far; picking one starts it (Trench practice
  *     passes its own start and title).
  *   - medalsSheet(): each medal (core/medals.ts), how to earn it, and how often you have.
@@ -18,22 +15,20 @@
  *   - waveFacts(game): the wave intro's one-line summary.
  *   - bindings(): the controls table (player/input.ts HELP), escaped.
  *
- * See also: ui/menu.ts (sheets, buttons), store/local_scores.ts (options), main.ts; CONTRIBUTING.md "17. UI, menus
+ * See also: ui/menu.ts (sheets, buttons), ui/options.ts, main.ts; CONTRIBUTING.md "17. UI, menus
  * and progress".
  */
 import type { Game } from "../core/game";
 import { MEDALS, type MedalId } from "../core/medals";
-import { markHelpSeen, QUALITIES, save, setOption } from "../store/local_scores";
+import { markHelpSeen, save } from "../store/local_scores";
 import { isMuted, toggleMute } from "../fx/audio";
 import { HELP } from "../player/input";
 import { animatePreviews } from "../render/preview";
 import { MODIFIER_NAME } from "../world/waves";
 import { closeSheet, esc, howToBody, renderButtons, showSheet, waveSelectBody, wireHowTo } from "./menu";
+import { options } from "./options";
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
-/** The quality this page booted with (main.ts reads save.quality once, at startup). */
-const BOOT_QUALITY = save.quality;
-const QUALITY_NAME = { auto: "auto", high: "high", mid: "medium", low: "low" } as const;
 
 export function bindings() {
     return `<dl class="bindings">${HELP.map(([k, a]) => `<dt>${esc(k)}</dt><dd>${esc(a)}</dd>`).join("")}</dl>`;
@@ -55,44 +50,6 @@ export function howTo(then?: () => void) {
     });
     wireHowTo($("#sheet .sheet-body"));
     stopPreviews = animatePreviews($("#sheet .sheet-body"));
-}
-
-export function options(then?: () => void, onAssist?: () => void) {
-    const draw = () => {
-        const done = () => (closeSheet(), then?.());
-        showSheet({
-            title: "Options",
-            body: `<p class="cr-note">Auto-fire keeps the lasers going (it pauses in the trench, so the Force bonus stays possible). Aim assist bends your lasers toward targets close to your line, a little less each wave, and keeps the guns cooler. The cockpit view has no ship in sight. Graphics auto picks a level for this device; lower it if play stutters.</p>`,
-            actions: [
-                {
-                    label: `Auto-fire: ${save.autofire ? "on" : "off"}`,
-                    action: () => (setOption("autofire", !save.autofire), draw()),
-                },
-                {
-                    label: `Aim assist: ${save.assist ? "on" : "off"}`,
-                    action: () => {
-                        setOption("assist", !save.assist);
-                        onAssist?.();
-                        draw();
-                    },
-                },
-                {
-                    label: `Camera: ${save.camera === "chase" ? "chase" : "cockpit"}`,
-                    kbd: "C",
-                    action: () => (setOption("camera", save.camera === "chase" ? "cockpit" : "chase"), draw()),
-                },
-                {
-                    label: `Graphics: ${QUALITY_NAME[save.quality]}${save.quality !== BOOT_QUALITY ? " (reload to apply)" : ""}`,
-                    action: () => (setOption("quality", QUALITIES[(QUALITIES.indexOf(save.quality) + 1) % QUALITIES.length]), draw()),
-                },
-                { label: `Sound: ${isMuted() ? "off" : "on"}`, kbd: "M", action: () => (toggleMute(), draw()) },
-                ...(save.quality !== BOOT_QUALITY ? [{ label: "Reload now", action: () => location.reload() }] : []),
-                { label: "Back", primary: true, kbd: "Esc", action: done },
-            ],
-            onBack: done,
-        });
-    };
-    draw();
 }
 
 export function waveSelect(start: (n: number) => void, title = "Wave select") {
