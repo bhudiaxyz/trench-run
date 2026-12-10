@@ -115,12 +115,12 @@ export class ChaseCamera {
         const stage = game.stage;
         // Onto the surface: u runs 0..1 over the approach; bump = sin(pi u) drives the streak surge.
         // The swoop is lopsided: dive peaks at 45% and is gone by 85%, so the last stretch is level
-        // flight over the arriving plating; zoom holds tight through the middle and lets go by the cut;
+        // flight over the arriving plating; zoom holds tight through the station's close-up and lets go as the plating arrives;
         // flare skims the camera lower and lifts the nose a touch as it levels out.
         const u = (this.approachU = stage === "approach" ? clamp(game.stageT / APPROACH_SECONDS, 0, 1) : 0);
         const bump = Math.sin(Math.PI * u);
         const dive = u < 0.45 ? smooth(0, 0.45, u) : 1 - smooth(0.45, 0.85, u);
-        const zoom = smooth(0.05, 0.5, u) * (1 - smooth(0.7, 1, u));
+        const zoom = smooth(0.05, 0.5, u) * (1 - smooth(0.78, 1, u));
         const flare = Math.sin(Math.PI * smooth(0.65, 1, u));
         // Into the trench. The trench is cut into the surface: its floor sits TRENCH_DEPTH below the
         // plating. Before the entrance the whole trench is drawn that much lower, so you look down into

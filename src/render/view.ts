@@ -102,6 +102,16 @@ const BLAST_SCALE: Partial<Record<EntKind, number>> = {
 const CHUNKY: Partial<Record<EntKind, boolean>> = { bunker: true, tower: true, node: true, wallgun: true, mine: true };
 /** The Death Star's radius at scale 1 (22 voxels of 3 units). */
 const DS_RADIUS = 66;
+/** The approach's close-up: the station grows to 1 + DS_ZOOM times its size, its front kept at least
+ *  DS_NEAR ahead of the ship (it is a front shell: growing pushes its centre back). */
+const DS_ZOOM = 3.4;
+const DS_NEAR = 40;
+/** The approach's hand-over: the plating sweeps in over [PLATE_IN, PLATE_SWEPT] of the approach,
+ *  brightening from PLATE_DIM to full by PLATE_LIT, so it reads as the station's close-up resolving. */
+const PLATE_IN = 0.74;
+const PLATE_SWEPT = 0.9;
+const PLATE_LIT = 0.97;
+const PLATE_DIM = 0.2;
 /** The station blows PULL_DELAY seconds after the port hit, once the ship is climbing clear. */
 const PULL_DELAY = 0.7;
 /** Ion storm waves: the fog closes in. */
@@ -535,12 +545,13 @@ export class View {
             // level out over it. The surface plating then sweeps in from the horizon just above its top
             // (below), reading as its close-up, and covers it entirely by the end: no pop at the cut.
             const u = clamp(frac / APPROACH_SECONDS, 0, 1);
-            const grow = smooth(0.15, 0.85, u),
-                settle = smooth(0.1, 0.75, u);
-            const s = 1 + 2.2 * grow;
+            // It finishes growing by 70%, a beat of close-up before the plating takes over.
+            const grow = smooth(0.1, 0.7, u),
+                settle = smooth(0.1, 0.7, u);
+            const s = 1 + DS_ZOOM * grow;
             const top = lerp(42 + DS_RADIUS, -4, settle); // the station's top, from the sky to just under the plating
             ds.scale.setScalar(s);
-            ds.position.set(lerp(-70, 0, grow), top - DS_RADIUS * s, lerp(-360, -330, grow));
+            ds.position.set(lerp(-70, 0, grow), top - DS_RADIUS * s, Math.min(lerp(-360, -330, grow), -DS_NEAR - DS_RADIUS * s));
             // Toward the equator: the station rolls a quarter turn (the camera tilting onto its equator),
             // so its equatorial trench stands upright and runs over the top you dive onto, straight ahead
             // of the ship: the line the trench run will follow.
@@ -591,13 +602,15 @@ export class View {
             // On the approach the plating sweeps in from the horizon toward you, once the station's top
             // has settled under it (the station's own close-up); in the trench stages it is the plating
             // the trench is cut into (plateY).
-            // Held back until the station fills the view (from 78%, once it has nearly finished growing),
-            // then quick: done by 92%, so the near zone is covered before the camera's look-down would
-            // show the station's curve dropping away beneath the plating.
-            if (stage === "approach") edge = lerp(-390, 30, smooth(0.78, 0.92, this.cam.approachU));
+            // Held back until the station's close-up fills the view (PLATE_IN), then quick: done by
+            // PLATE_SWEPT, so the near zone is covered before the camera's look-down would show the
+            // station's curve dropping away beneath the plating. It fades up from dim as it comes.
+            const au = this.cam.approachU;
+            if (stage === "approach") edge = lerp(-390, 30, smooth(PLATE_IN, PLATE_SWEPT, au));
             else if (stage !== "surface") entry = game.entryZ;
             // The station's limb: the plating curves away as it arrives and flattens as you level out.
-            this.surface.setCurve(stage === "approach" ? CURVE_K * (1 - smooth(0.8, 1, this.cam.approachU)) : 0);
+            this.surface.setCurve(stage === "approach" ? CURVE_K * (1 - smooth(0.8, 1, au)) : 0);
+            this.surface.setFade(stage === "approach" ? lerp(PLATE_DIM, 1, smooth(PLATE_IN, PLATE_LIT, au)) : 1);
             this.surface.update(game.scroll, edge, entry, pulse);
             this.surface.group.position.y = stage === "approach" ? 0 : this.cam.plateY;
         }
@@ -638,7 +651,7 @@ export class View {
         // on the approach, and back out as the ship climbs clear after the port hit, so the explosion
         // reads in open space). Ion storms keep their shorter sight on top.
         const overStation =
-            stage === "surface" || stage === "trench" || stage === "miss" || (stage === "approach" && this.cam.approachU > 0.78);
+            stage === "surface" || stage === "trench" || stage === "miss" || (stage === "approach" && this.cam.approachU > PLATE_IN);
         const deepTarget = overStation && this.cam.pullDrop < PULL_DROP * 0.5 ? 1 : 0;
         this.deep += (deepTarget - this.deep) * blend(dt || 0.016, 2.5);
         const fog = this.scene.fog as THREE.Fog;

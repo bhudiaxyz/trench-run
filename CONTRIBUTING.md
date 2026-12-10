@@ -306,14 +306,15 @@ hit, so the explosion reads in open space; ion storms keep their shorter sight o
 Every offset below is zero at both ends of its window, so each joins the plain chase camera seamlessly.
 
 - **Onto the surface** (the approach, `approachU` 0..1), one continuous move rather than a crossfade:
-  the Death Star swings from the sky to dead ahead and below while it grows (to x3.2), its top
-  settling just under the horizon by 75% of the way, so you dive at it and level out over it; it
+  the Death Star swings from the sky to dead ahead and below while it grows (to x4.4, its centre pushed back
+  so its front stays `DS_NEAR` ahead), its top settling just under the horizon by 70% of the way, so you dive at it and level out over it; it
   brightens toward the plating's tone as it fills the view. It also rolls a quarter turn, so its
   equatorial trench stands upright and runs over the top you dive onto, straight ahead of the ship:
   you arrive on the equator, along the line the trench run will follow. The station finishes growing
-  by 85% of the way. Only once it fills the view (from 78%) does the surface plating sweep in, quickly,
+  by 70% of the way, a beat of close-up. Only then (`PLATE_IN`, 74%) does the surface plating sweep in, quickly,
   from the horizon toward you along the equator, just above the station's top, reading as its
-  close-up; it covers the station entirely by 92%, so it is gone with no pop. The camera lifts and
+  close-up; it covers the station entirely by 90% (`PLATE_SWEPT`), so it is gone with no pop, and fades up from dim
+  (`PLATE_DIM`) to full by 97% (`SurfaceField.setFade`). The camera's zoom holds until 78%. The camera lifts and
   looks down, banks through a gentle S, zooms in (the field of view narrows) and the speed streaks
   surge mid-dive.
 - **Into the trench.** The trench is cut into the surface: its floor sits `TRENCH_DEPTH` (9.6, the

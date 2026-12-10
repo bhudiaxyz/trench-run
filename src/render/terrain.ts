@@ -25,6 +25,7 @@
  *   - SurfaceField.heightAt(x, z, scroll): the panel top there (contact shadow, bolt scorches).
  *   - SurfaceField.setCurve(k): bends the plating down with distance (y -= k * d^2, in view space),
  *     so on the approach the station's limb curves away and flattens as you dive (render/view.ts).
+ *     setFade(k): the plating's brightness 0..1 (the approach fades it up over the station's close-up).
  *
  * Highlights
  *   - Material clipping planes are in world space, so the entry plane works inside a scrolling group.
@@ -262,10 +263,18 @@ export class SurfaceField {
         this.group.position.z = scroll % this.period;
         this.planeEdge.constant = edge;
         this.planeEntry.constant = -entry;
-        this.lineMat.color.copy(this.lineBase).multiplyScalar(pulse);
+        this.lineMat.color.copy(this.lineBase).multiplyScalar(pulse * this.fade);
     }
 
     private lineBase = new THREE.Color(1, 1, 1);
+    private fade = 1;
+
+    /** Brightness 0..1 over the sector's colours (the approach fades the plating in over the station). */
+    setFade(k: number) {
+        if (k === this.fade) return;
+        this.fade = k;
+        for (const m of [this.panels, this.windows, this.greebles]) (m.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial).color.setScalar(k);
+    }
 
     /** The panel top under world (x, z) at this scroll, matching the panel heights built above. */
     heightAt(x: number, z: number, scroll: number) {
