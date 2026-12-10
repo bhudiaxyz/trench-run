@@ -11,7 +11,7 @@
  *   - Timings: APPROACH_SECONDS, BOOM_SECONDS, BOOM_HOLD, MISS_SECONDS, DEAD_PAUSE (render/view.ts
  *     scales the explosion timeline to BOOM_SECONDS and BOOM_HOLD, so change them together).
  *   - Scoring and tuning: POINTS, COMBO_*, HEAT_*, NEAR_MARGIN, ASSIST_CONE, PICKUP_*, CHASER_Z /
- *     CHASER_DWELL, HUNTER_DWELL / HUNTER_IGNORED, BOOST_POINTS, FORMATION_MIN; heights of the ground
+ *     CHASER_DWELL, HUNTER_DWELL / HUNTER_IGNORED, BOOST_POINTS, FORMATION_MIN, BULLSEYE_TOL; heights of the ground
  *     turrets (TOWER_H, BUNKER_H, NODE_H), TRENCH_ENTRY and TORP_RANGE.
  *   - isEnemy(kind) / isAttacking(e): the four fighter kinds; a live fighter still closing or attacking.
  *   - blocks(e, x, y, r): does a trench obstacle block a ship (or shot) of radius r at (x, y)?
@@ -23,7 +23,7 @@
  * See also: core/game.ts (the rules applied; the header explains each), world/waves.ts; CONTRIBUTING.md
  * "8. Game rules".
  */
-import { BAR_H, type EnemyKind } from "../world/waves";
+import { BAR_H, PORT_TOL, type EnemyKind } from "../world/waves";
 
 export type Stage = "space" | "approach" | "surface" | "trench" | "miss" | "boom";
 export type Phase = "play" | "dead" | "over";
@@ -71,7 +71,8 @@ export type GameEvent =
     | "hunter"
     | "chaser"
     | "formation"
-    | "speed";
+    | "speed"
+    | "bullseye";
 
 export interface EventData {
     x: number;
@@ -121,6 +122,8 @@ export interface Ent {
     hunter: boolean;
     /** The formation (spawn group) a fighter flies in, or 0. */
     group: number;
+    /** A fireball the ship rolled through: its dodge has been scored (once). */
+    dodged: boolean;
 }
 
 /** One wave's numbers, for the wave-complete card. */
@@ -205,7 +208,11 @@ export const POINTS = {
     hunter: 4000,
     /** A formation downed whole, per fighter in it. */
     formation: 750,
+    /** A torpedo inside BULLSEYE_TOL of the port's centre. */
+    bullseye: 5000,
 };
+/** A port hit this close to the centre (each axis) is a bullseye: a share of PORT_TOL. */
+export const BULLSEYE_TOL = PORT_TOL * 0.4;
 /** Each second the trench is boosted (core/physics.ts BOOST) scores this with the port hit. */
 export const BOOST_POINTS = 600;
 /** Groups of at least this many fighters are formations. */

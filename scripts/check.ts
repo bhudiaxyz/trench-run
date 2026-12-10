@@ -23,12 +23,12 @@
 import { autopilot } from "../src/core/bot.ts";
 import { difficulty, FIRST_CHASERS, FIRST_FORMATIONS, FIRST_HUNTERS, progress } from "../src/core/difficulty.ts";
 import { Game } from "../src/core/game.ts";
-import { BOOST_POINTS, CHASER_DWELL, CHASER_Z, COMBO_STEP, COMBO_WINDOW, HEAT_RESUME, HUNTER_DWELL, MAX_SHIELDS, NODE_SLOW, POINTS, FORMATION_MIN, type GameEvent, type Stage, type WaveStats } from "../src/core/rules.ts";
+import { BOOST_POINTS, BULLSEYE_TOL, CHASER_DWELL, CHASER_Z, COMBO_STEP, COMBO_WINDOW, HEAT_RESUME, HUNTER_DWELL, MAX_SHIELDS, NODE_SLOW, POINTS, FORMATION_MIN, type GameEvent, type Stage, type WaveStats } from "../src/core/rules.ts";
 import { BOOST, ROLL_CD, ROLL_SECONDS, SHIP_R, TICK, VMAX_X } from "../src/core/physics.ts";
 import { addLocalScore, addMedals, LOCAL_MAX, localQualifies, recordDaily, save } from "../src/store/local_scores.ts";
 import { ACE_SECONDS, MARKSMAN_SHOTS, medalsFor } from "../src/core/medals.ts";
 import { GHOST_STEP, decodeGhost, ghostAt, Recorder } from "../src/store/local_ghosts.ts";
-import { dailySalt, freeRects, validateTrench, waveFor } from "../src/world/waves.ts";
+import { dailySalt, freeRects, PORT_TOL, validateTrench, waveFor } from "../src/world/waves.ts";
 import { classifyGpu, TIER_SETTINGS } from "../src/render/tier.ts";
 import { voxelFaces } from "../src/render/voxel.ts";
 
@@ -162,7 +162,7 @@ section("5. A missed torpedo costs a shield and the trench is flown again");
 }
 
 // Reach into the Game's private helpers for set-piece tests.
-type Inner = { mk: Function; damage: Function; setStage: Function; portHit: Function; spawnGroup: Function };
+type Inner = { mk: Function; damage: Function; setStage: Function; portHit: Function; spawnGroup: Function; collide: Function };
 const inner = (g: Game) => g as unknown as Inner;
 const idle = { x: 0, y: 0, fire: false, torpedo: false };
 
@@ -582,7 +582,7 @@ section("27. Quality tiers: budgets, and the GPU classifier on real renderer str
         ok(s.buildMs > 0 && s.skyOctaves >= 3 && s.skyOctaves <= 5, `${order[i]}: build budget and sky detail`);
         if (i) {
             const p = TIER_SETTINGS[order[i - 1]];
-            ok(s.maxPixels <= p.maxPixels && s.shotLights <= p.shotLights && s.msaa <= p.msaa && s.skyOctaves <= p.skyOctaves, `${order[i]} costs no more than ${order[i - 1]}`);
+            ok(s.maxPixels <= p.maxPixels && s.shotLights <= p.shotLights && s.msaa <= p.msaa && s.skyOctaves <= p.skyOctaves && (p.lens || !s.lens) && (p.engineLight || !s.engineLight), `${order[i]} costs no more than ${order[i - 1]}`);
         }
     }
     const t = (renderer: string, mobile = false, cores = 8, memGB?: number) => classifyGpu({ renderer, mobile, cores, memGB });
@@ -633,6 +633,35 @@ section("28. Voxel meshing: faces open to air only, later boxes paint over, glow
     ok(lit.solid.pos.length === 5 * 18 && lit.glow.pos.length === 5 * 18 && lit.glow.col[0] === 2, "a later glow box paints over");
     // Negative coordinates (models centre on the origin).
     ok(voxelFaces([[-5, -3, -2, 1, 1, 1, 0x808080]]).solid.pos.length === 6 * 18, "a cube at negative coordinates");
+}
+
+section("29. Bullseye and roll dodges: a centred torpedo pays a bonus; rolling through a shot is a close call");
+{
+    const shot = (dx: number) => {
+        const g = new Game(0, { stage: "trench" });
+        const ev: string[] = [];
+        g.onEvent = (e) => ev.push(e);
+        const p = g.ents.find((e) => e.kind === "port")!;
+        const t = inner(g).mk("torpedo", p.x + dx, p.y, p.z);
+        t.pz = p.z + 1;
+        inner(g).collide();
+        return ev;
+    };
+    const centre = shot(0),
+        edge = shot((BULLSEYE_TOL + PORT_TOL) / 2);
+    ok(centre.includes("port") && centre.includes("bullseye"), "a centred torpedo is a bullseye");
+    ok(edge.includes("port") && !edge.includes("bullseye"), "a hit outside BULLSEYE_TOL is a plain hit");
+    const g = new Game(0, { stage: "trench" });
+    g.ents = [];
+    const near: string[] = [];
+    g.onEvent = (e, d) => void (e === "near" && near.push(d.kind ?? ""));
+    g.update(TICK, { ...idle, roll: 1 });
+    const f = inner(g).mk("fireball", g.ship.x, g.ship.y, -0.4, { r: 0.55, vz: 30 });
+    f.pz = -2;
+    const score = g.score;
+    for (let i = 0; i < 3; i++) g.update(TICK, idle);
+    ok(g.shields === 6 && near.length === 1 && near[0] === "fireball", `a roll through a fireball dodges it once (${near.length})`);
+    ok(g.score > score && g.stats.near === 1, "the dodge scores and counts as a close call");
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : "\nAll checks passed");

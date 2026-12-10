@@ -56,7 +56,7 @@ export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector
     } else if (e === "combo") {
         atShip(`Combo ×${d.value}`, "combo");
     } else if (e === "near") {
-        atShip(`Close call +${d.value}`, "small");
+        atShip(`${d.kind === "fireball" ? "Dodged" : "Close call"} +${d.value}`, "small");
         buzz(20);
     } else if (e === "port") {
         cheer(victoryLine(g.n));
@@ -87,6 +87,8 @@ export function feedback(e: GameEvent, d: EventData, g: Game, project: Projector
         if (d.value) buzz(30);
     } else if (e === "formation") {
         at(`Formation +${d.value}`, "combo", 1.6);
+    } else if (e === "bullseye") {
+        atShip(`Bullseye +${d.value}`, "combo", 1.3);
     } else if (e === "speed") {
         atShip(`Speed bonus +${d.value}`, "combo", 1.1);
     } else if (e === "stage") {

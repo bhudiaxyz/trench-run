@@ -52,6 +52,9 @@ export interface TierSettings {
     /** A point light at the engines that lights the plating and trench walls round the ship. Fixed per
      *  tier, like shotLights, so the lit shaders are compiled for it once. */
     engineLight: boolean;
+    /** A last full-screen lens pass (render/view.ts): a soft vignette, and a brief chromatic fringe on hits
+     *  and blasts. One texture-bound pass; the Governor drops it before bloom. */
+    lens: boolean;
     /** MSAA samples on the post-processing render target (0 = off). */
     msaa: number;
     bloom: boolean;
@@ -73,9 +76,10 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         msaa: 4,
         bloom: true,
         particles: 260,
-        shotLights: 4,
+        shotLights: 6,
         skyOctaves: 5,
         engineLight: true,
+        lens: true,
     },
     "mobile-high": {
         dprCap: 2,
@@ -89,6 +93,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         shotLights: 2,
         skyOctaves: 5,
         engineLight: true,
+        lens: true,
     },
     mid: {
         dprCap: 1.5,
@@ -102,6 +107,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         shotLights: 1,
         skyOctaves: 5,
         engineLight: false,
+        lens: true,
     },
     low: {
         dprCap: 1,
@@ -115,6 +121,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         shotLights: 0,
         skyOctaves: 4,
         engineLight: false,
+        lens: false,
     },
 };
 

@@ -32,7 +32,8 @@ npm run dev        # http://localhost:5192/trench-run/
 You have **six shields**; a hit with none left ends the run. From wave 2, some dogfights carry a
 glowing **shield cell**: fly through it to win a shield back (or points if you're full). **Use the Force:** hit the port without
 having fired a laser in the trench for a bonus. Quick kills build a **combo** of up to ×4 until you
-take a hit, and scraping past a trench obstacle scores a **close call**. From wave 10 some waves bring
+take a hit, and scraping past a trench obstacle (or rolling through a fireball) scores a **close call**.
+Put the torpedo dead centre for a **bullseye** bonus. From wave 10 some waves bring
 a twist: an ion storm that shortens your sight, an ace squadron of tougher fighters, or a barrage.
 **Aim assist** (on by default on touch screens, in Options) bends your lasers toward nearby targets.
 Options also sets **Graphics** (auto, or high, medium or low if play stutters), **Sound** (or press M) and

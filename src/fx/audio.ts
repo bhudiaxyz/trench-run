@@ -65,6 +65,8 @@ export const sfx = {
     chaser: () => [440, 587, 440, 587].forEach((f, i) => tone(f, 0.08, "sawtooth", 0.035, f, now() + i * 0.09)),
     formation: () => [988, 1318, 1568].forEach((f, i) => tone(f, 0.1, "triangle", 0.07, f, now() + i * 0.06)),
     speed: () => (noise(0.4, 0.05, 6000), tone(600, 0.4, "sine", 0.06, 2400, now() + 0.7)),
+    // After the port's fanfare: two bright high pings.
+    bullseye: () => [2093, 2637].forEach((f, i) => tone(f, 0.18, "triangle", 0.07, f, now() + 0.9 + i * 0.09)),
     warn: () => tone(2000, 0.03, "square", 0.025),
     uiMove: () => tone(1320, 0.035, "sine", 0.035, 1500),
     uiSelect: () => tone(660, 0.09, "triangle", 0.07, 1320),

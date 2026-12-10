@@ -44,7 +44,9 @@
  *     pickup    Some dogfights (world/waves.ts PICKUP_CHANCE, from wave 2) carry a shield cell that
  *               drifts in; flying through it gives a shield back (to MAX_SHIELDS), or POINTS.pickup
  *               when full. Lasers pass through it, and it can be collected while blinking.
- *     roll      An evasive barrel roll (core/physics.ts): fireballs pass through a rolling ship.
+ *     roll      An evasive barrel roll (core/physics.ts): fireballs pass through a rolling ship, and one
+ *               that would have hit scores a close call (POINTS.near, once per fireball).
+ *     bullseye  A torpedo within BULLSEYE_TOL of the port's centre pays POINTS.bullseye.
  *     heat      Each volley adds HEAT_SHOT (less with aim assist); at 1 the guns lock until they cool
  *               to HEAT_RESUME.
  *     clean     A trench run that loses no shield scores POINTS.clean with the port hit.
@@ -77,6 +79,7 @@ import { BAR_H, LOCK_ALIGN, PORT_TOL, waveFor, type EnemyKind, type Wave } from 
 import { clamp, rng } from "./math";
 import {
     APPROACH_SECONDS,
+    BULLSEYE_TOL,
     ASSIST_CONE,
     blocks,
     BOOM_HOLD,
@@ -329,6 +332,7 @@ export class Game {
             hits: 0,
             hunter: false,
             group: 0,
+            dodged: false,
             ...o,
         };
         this.ents.push(e);
@@ -954,9 +958,10 @@ export class Game {
         for (const Tq of this.ents) {
             if (Tq.kind !== "torpedo" || Tq.dead || !p || p.dead) continue;
             if (Tq.z <= p.z + 0.4 && Tq.pz >= p.pz - 0.4) {
-                const hit = Math.abs(Tq.x - p.x) <= PORT_TOL && Math.abs(Tq.y - p.y) <= PORT_TOL;
+                const dx = Math.abs(Tq.x - p.x),
+                    dy = Math.abs(Tq.y - p.y);
                 Tq.dead = true;
-                if (hit) this.portHit(p);
+                if (dx <= PORT_TOL && dy <= PORT_TOL) this.portHit(p, dx <= BULLSEYE_TOL && dy <= BULLSEYE_TOL);
                 else {
                     this.emit("spark", Tq.x, Tq.y, p.z);
                     this.missed("hit the wall");
@@ -979,12 +984,22 @@ export class Game {
             if (!(e.pz - THICK <= 0 && e.z + THICK >= 0) && !(e.z - THICK <= 0 && e.pz + THICK >= 0)) continue;
             let hit = false;
             if (e.kind === "fireball") {
-                if (s.roll > 0) continue;
                 const span = e.z - e.pz;
                 const f = span !== 0 ? clamp((0 - e.pz) / span, 0, 1) : 0;
                 const cx = e.px + (e.x - e.px) * f,
                     cy = e.py + (e.y - e.py) * f;
                 hit = Math.hypot(cx - s.x, cy - s.y) < SHIP_R + e.r;
+                // A roll lets it pass through, and a shot that would have hit scores as a close call.
+                if (s.roll > 0) {
+                    if (hit && !e.dodged) {
+                        e.dodged = true;
+                        this.stats.near++;
+                        const v = POINTS.near * this.combo;
+                        this.addScore(v);
+                        this.emit("near", s.x, s.y, 0, { kind: "fireball", value: v });
+                    }
+                    continue;
+                }
             } else if (isObstacle(e.kind)) {
                 hit = blocks(e, s.x, s.y, SHIP_R * 0.85);
                 // A near miss: cleared, but only just. Once per obstacle (obstacles don't use mode).
@@ -1069,10 +1084,14 @@ export class Game {
         this.stats.bestCombo = Math.max(this.stats.bestCombo, m);
     }
 
-    private portHit(p: Ent) {
+    private portHit(p: Ent, bullseye = false) {
         p.dead = true;
         this.emit("port", p.x, p.y, p.z, { value: POINTS.port });
         this.addScore(POINTS.port);
+        if (bullseye) {
+            this.addScore(POINTS.bullseye);
+            this.emit("bullseye", this.ship.x, this.ship.y, 0, { value: POINTS.bullseye });
+        }
         if (this.force) {
             this.stats.force = true;
             this.addScore(POINTS.force);

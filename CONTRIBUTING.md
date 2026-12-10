@@ -70,7 +70,9 @@ core/    pure rules, no DOM, no three.js (runs headless under Node)
   math.ts        clamp, lerp, smooth and the seeded rng; noise3.ts Perlin fBm
 world/waves.ts   procedural generation and the trench validator
 render/          three.js (reads the Game, never writes it)
-  view.ts        scene orchestration, cameras, pooling, effects hookup
+  view.ts        scene orchestration: renderer, composer, sector, events, backdrop, build-ahead; its parts:
+                 camera.ts (chase camera, dives), player.ts (the X-wing, shadow, shell, ghost, reticle),
+                 cast.ts (entity models, pools, collision warnings), shots.ts (lasers, fireballs, torpedo, lights)
   voxel.ts       the voxel mesher, rig helpers, material helpers, instanced() and cubesMesh()
   models.ts      the roster (craft) and MODELS registry; hazards.ts turrets, pickup, shots, obstacles
   backdrop.ts    sky shader, planet, voxel text, dust; deathstar.ts the station and its explosion
@@ -118,7 +120,8 @@ close round (`Game.boundX`, eased, starting 70 units before the entrance). The c
 
 **Evasive roll.** `Input.roll` (-1 or 1) starts `ROLL_SECONDS` (0.42 s) of sideways flight at
 `ROLL_SPEED` (1.7) times top speed, then `ROLL_CD` (1.4 s) before the next. Fireballs pass through a
-rolling ship; obstacles, fighters and mines still hit. The validator ignores rolls, so they only add routes.
+rolling ship, and one that would have hit scores a close call ("Dodged", `POINTS.near` times the combo,
+once per fireball: `Ent.dodged`); obstacles, fighters and mines still hit. The validator ignores rolls, so they only add routes.
 
 **Boost.** Holding `Input.boost` in the trench runs it at `BOOST` (1.25x). The validator proves every
 trench at that speed (a slower run only has more time), which left every campaign layout unchanged:
@@ -219,6 +222,9 @@ lets go at 0.85.
 **Clean run.** A port hit in a trench attempt that lost no shield scores `POINTS.clean` (5,000), on top
 of the port and any Force bonus.
 
+**Bullseye.** A torpedo within `BULLSEYE_TOL` (40% of `PORT_TOL`, each axis) of the port's centre scores
+`POINTS.bullseye` (5,000) with the hit.
+
 **Wave stats.** `Game.stats` (`WaveStats`) counts each wave's bolts fired and hits, kills, close calls,
 best combo, shields lost, formations downed, the Force bonus, the seconds from the hunter's arrival to
 its kill and the score it started from; `load()` starts it fresh. `ui/results.ts` shows it in the
@@ -255,13 +261,15 @@ controls, so thumbs never cover the action.
 
 ## 10. Rendering
 
-An HDR half-float target through `RenderPass`, `UnrealBloomPass`, `OutputPass` (ACES tone mapping).
+An HDR half-float target through `RenderPass`, `UnrealBloomPass`, `OutputPass` (ACES tone mapping), then
+the lens pass where the tier has it. `View` composes its parts, as tribal-lands' view does: `ChaseCamera`
+(`camera.ts`), `PlayerShip` (`player.ts`), `Cast` (`cast.ts`) and `Shots` (`shots.ts`).
 Glow voxels use `MeshBasicMaterial` with HDR vertex colours and `toneMapped: false`, so they bloom.
-Fog (dark, sector-tinted) hides spawn and loop points. Entities: models are pooled by kind
+Fog (dark, sector-tinted) hides spawn and loop points. Entities (`Cast`): models are pooled by kind
 (`Map<kind, Character[]>`), per-obstacle models (gate, catwalk, pillar, port) are kept spare by shape
 (`obstacleKey`) once built, so a retried trench rebuilds nothing, and freed when the sector changes;
 fireballs and lasers are single instanced meshes. The camera banks into turns and shakes on
-hits and blasts. The Governor steps quality down at runtime (resolution, bloom, dust).
+hits and blasts. The Governor steps quality down at runtime (resolution, the lens pass, bloom, dust).
 
 **Build-ahead.** Nothing heavy is built on the frame it first appears. As each stage begins, `View`
 queues jobs and `sync()` runs them for up to the tier's `buildMs` a frame (at least one): the wave's
@@ -275,6 +283,11 @@ targets, marker colours and the dust streaks reuse their objects).
 **Sky cost.** The nebula sky draws after the opaque scene at the far plane (`xyww`, depth test on), so
 its fBm noise runs only on open sky, not under the plating and trench walls; the low tier uses four
 octaves (`skyOctaves`) instead of five.
+
+**Lens pass** (`lens`, every tier but low): a last full-screen pass on display colours, a soft vignette
+(`LENS_VIGNETTE`, which keeps the eye on the play plane and the backdrop's edges dull) and a radial red /
+blue split that flares with camera shake and bloom punch (capped at `LENS_FRINGE_MAX`; none with reduced
+motion). One texture-bound pass; the Governor drops it before bloom.
 
 **Engine glow** (`engineLight`, high and mobile-high): a point light behind the ship, brighter with
 thrust, lights the plating and the trench walls round it. It is always in the scene (dark when the ship
@@ -326,7 +339,7 @@ scorch cube that rides the world past. Wall guns flare a small ring at the muzzl
 units to the port the trench's glow strips strobe red (a steady tint under `prefers-reduced-motion`).
 At two shields or fewer a wing trails smoke and sparks.
 
-**Shot lights.** `TierSettings.shotLights` point lights (high 4, mobile-high 2, mid 1, low 0) ride the
+**Shot lights.** `TierSettings.shotLights` point lights (high 6, mobile-high 2, mid 1, low 0) ride the
 nearest bolts, fireballs and the torpedo (first) within 60 ahead, so shots light the trench walls,
 the plating and the ship's wings as it fires. The pool is fixed and stays in the scene at zero
 intensity, so lit shaders never recompile. Each volley also flashes a cube at the two cannons that
@@ -534,10 +547,10 @@ secrets, which the deploy workflow's build job reads (it names that environment)
 `high`, `mobile-high`, `mid`, `low`, chosen from the GPU string (`classifyGpu`, asserted in
 `scripts/check.ts` against real renderer strings: desktops, laptops, a Galaxy S22 / S22 Ultra on
 Adreno 730 or Xclipse 920 and any iPad at mobile-high, 2019 phones such as the Galaxy S10 at mid,
-budget phones and Intel UHD at low), with a runtime Governor that steps resolution, bloom and dust down
+budget phones and Intel UHD at low), with a runtime Governor that steps resolution, the lens pass, bloom and dust down
 if frames stay slow. The probe runs first; then `?tier=`, the Options choice (`save.quality`) or the
 classifier picks the tier (thrust-force's order), so a forced tier can't hide a missing WebGL2. Tiers
-also set the shot-light count and the engine glow (section 10), the sky's octaves, the build-ahead
+also set the shot-light count, the engine glow and the lens pass (section 10), the sky's octaves, the build-ahead
 budget (`buildMs`) and the pixel budget (`maxPixels`; mobile-high 2.6 MP as in thrust-force, so a big
 iPad drops its ratio before the fill rate does). Boot steps yield a frame each (a task in a hidden tab,
 which gets no frames), and `warmup()` gives the page a breath between compiling and the first frame.
