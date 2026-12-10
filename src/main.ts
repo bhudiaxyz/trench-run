@@ -234,17 +234,17 @@ function showMenu() {
         ...(save.reached > 0
             ? [{ label: "Continue", hint: `Wave ${save.reached + 1}`, action: () => startRun(save.reached) }]
             : []),
-        { label: "New game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
-        { label: "Wave select", disabled: save.reached === 0, action: () => waveSelect(startRun) },
-        { label: "Daily challenge", hint: dailyBest ? `Best ${dailyBest}` : "New today", action: () => startRun(0, today) },
+        { label: "New Game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
+        { label: "Wave Select", disabled: save.reached === 0, action: () => waveSelect(startRun) },
+        { label: "Daily Challenge", hint: dailyBest ? `Best ${dailyBest}` : "New today", action: () => startRun(0, today) },
         {
-            label: "Trench practice",
-            action: () => waveSelect((n) => startRun(n, 0, true), "Trench practice"),
+            label: "Trench Practice",
+            action: () => waveSelect((n) => startRun(n, 0, true), "Trench Practice"),
         },
-        { label: "High scores", action: () => highScores() },
+        { label: "High Scores", action: () => highScores() },
         { label: "Medals", action: () => medalsSheet() },
-        { label: "Hall of fame", action: () => hallOfFame() },
-        { label: "How to play", action: () => howTo() },
+        { label: "Hall of Fame", action: () => hallOfFame() },
+        { label: "How to Play", action: () => howTo() },
         { label: "Options", action: () => options(showMenu, applyAssist) },
     ]);
 }

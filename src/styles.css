@@ -500,6 +500,9 @@ kbd {
     inset: 0;
     display: grid;
     place-items: center;
+    /* Safe: a splash taller than the screen scrolls from its top instead of losing it (older browsers
+       keep plain centre). */
+    place-items: safe center;
     background: var(--bg);
     transition: background 0.8s ease;
     overflow-y: auto;
@@ -786,16 +789,14 @@ body.playing #boot {
     }
 }
 /*
- * The main menu: two columns (one on a phone held upright, which scrolls if it must; media queries
- * below), so it stays four rows tall and narrow, and it sits at the foot of the screen with the
- * title at the top, so more of the attract mode shows around it. Every button is the same size
- * (equal columns, equal rows).
+ * The main menu: two columns (half the screen each on a phone held upright, media query below), so
+ * it stays five rows tall and narrow, and it sits at the foot of the screen with the title at the
+ * top, so more of the attract mode shows around it. Every button is the same size (equal columns,
+ * equal rows).
  */
 .ls-menu {
-    --cols: 1;
-    /* One column is wider, so a label and its hint stay on one line: rows are all one size (1fr), so
-       one wrapped item would make every row taller and push the last ones off a phone's screen. */
-    --col-w: 300px;
+    --cols: 2;
+    --col-w: 270px;
     display: none;
     grid-template-columns: repeat(var(--cols), minmax(0, var(--col-w)));
     grid-auto-rows: 1fr;
@@ -826,8 +827,7 @@ body.playing #boot {
     border-width: 1px 0;
     background: linear-gradient(90deg, transparent, color-mix(in srgb, #000 70%, transparent) 12% 88%, transparent);
     font: 11px var(--display);
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
+    letter-spacing: 0.06em;
     display: flex;
     justify-content: space-between;
     gap: 10px;
@@ -867,8 +867,22 @@ body.playing #boot {
 #boot.ready .ls-controls {
     display: block;
 }
-/* Short screens drop the splash decoration first, so the menu and the view behind it keep the room. */
+/* Short screens (most phones in portrait) shrink the emblem, the shortest (landscape phones) drop it,
+   so the menu and the view behind it keep the room. Scaled, not resized: its parts are placed in px;
+   the negative margins take back the layout box's unused 38 px. */
 @media (max-height: 700px) {
+    .ls-emblem {
+        transform: scale(0.6);
+        margin: -16px auto -8px;
+    }
+    .ls-frame {
+        padding: 8px 24px;
+    }
+    .ls-menu {
+        margin: 10px auto;
+    }
+}
+@media (max-height: 540px) {
     .ls-emblem {
         display: none;
     }
@@ -885,10 +899,18 @@ body.playing #boot {
         margin: 10px auto;
     }
 }
-@media (min-width: 560px) {
+/* A phone held upright: two half-width columns, each hint under its label (no room beside it). A
+   label stays on one line: rows are all one size (1fr), so one wrapped item would make every row taller. */
+@media (max-width: 559px) {
     .ls-menu {
-        --cols: 2;
-        --col-w: 270px;
+        --col-w: 1fr;
+        gap: 4px 8px;
+    }
+    .menu-btn {
+        flex-direction: column;
+        justify-content: center;
+        gap: 0;
+        padding: 4px 8px;
     }
 }
 
@@ -922,8 +944,7 @@ body.playing #boot {
 }
 .panel h2 {
     font: 17px var(--display);
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
+    letter-spacing: 0.08em;
     color: var(--accent);
     margin: 0 0 14px;
     text-align: center;
@@ -955,8 +976,7 @@ body.playing #boot {
     border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
     background: color-mix(in srgb, var(--ink) 4%, transparent);
     font: 11px var(--display);
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
+    letter-spacing: 0.06em;
 }
 .panel nav button.primary {
     border-color: var(--gold);

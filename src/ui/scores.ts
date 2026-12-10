@@ -54,12 +54,12 @@ export function highScores(then?: () => void, mine?: ScoreRow) {
     const note = save.best
         ? `<p class="cr-note">On this device. Your best is ${save.best}.</p>`
         : `<p class="cr-note">On this device.</p>`;
-    scoresSheet("High scores", note + scoresBody(save.scores, mine, "No scores yet. Finish a run to set one."), then);
+    scoresSheet("High Scores", note + scoresBody(save.scores, mine, "No scores yet. Finish a run to set one."), then);
 }
 
 /** The online Hall of Fame (board); the row matching `mine` is highlighted. */
 export async function hallOfFame(then?: () => void, mine?: { username: string; score: number }) {
-    const open = (body: string) => scoresSheet("Hall of fame", body, then);
+    const open = (body: string) => scoresSheet("Hall of Fame", body, then);
     if (!board.enabled) return open(`<p class="cr-note">The Hall of Fame isn't available in this version.</p>`);
     open(`<p class="cr-note">Loading&hellip;</p>`);
     try {
@@ -118,7 +118,7 @@ export async function offerScore(score: number, level: string, live: () => boole
     };
     form.addEventListener("submit", (e) => (e.preventDefault(), send()));
     showSheet({
-        title: "New high score",
+        title: "New High Score",
         body: form,
         actions: [
             { label: "Submit", kbd: "Enter", primary: true, action: send },

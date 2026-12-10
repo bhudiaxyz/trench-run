@@ -32,7 +32,7 @@ import { closeSheet, showSheet } from "./menu";
 
 /** The quality this page booted with (main.ts reads save.quality once, at startup). */
 const BOOT_QUALITY = save.quality;
-const QUALITY_NAME = { auto: "auto", high: "high", mid: "medium", low: "low" } as const;
+const QUALITY_NAME = { auto: "Auto", high: "High", mid: "Medium", low: "Low" } as const;
 const CAN_VIBRATE = isTouch && typeof navigator.vibrate === "function";
 
 let draw: (() => void) | null = null;
@@ -42,7 +42,7 @@ export function applyLefty() {
     document.body.classList.toggle("lefty", isTouch && save.lefty);
 }
 
-const onOff = (v: boolean) => (v ? "on" : "off");
+const onOff = (v: boolean) => (v ? "On" : "Off");
 
 export function options(then?: () => void, onAssist?: () => void) {
     const done = () => ((draw = null), closeSheet(), then?.());
@@ -58,24 +58,24 @@ export function options(then?: () => void, onAssist?: () => void) {
             actions: [
                 { label: `Sound: ${onOff(!isMuted())}`, kbd: "M", action: () => (toggleMute(), redraw()) },
                 { label: `Music: ${onOff(isMusicOn())}`, action: () => (toggleMusic(), redraw()) },
-                { label: `Auto-fire: ${onOff(save.autofire)}`, action: () => (setOption("autofire", !save.autofire), redraw()) },
+                { label: `Auto-Fire: ${onOff(save.autofire)}`, action: () => (setOption("autofire", !save.autofire), redraw()) },
                 {
-                    label: `Aim assist: ${onOff(save.assist)}`,
+                    label: `Aim Assist: ${onOff(save.assist)}`,
                     action: () => (setOption("assist", !save.assist), onAssist?.(), redraw()),
                 },
                 {
-                    label: `Camera: ${save.camera}`,
+                    label: `Camera: ${save.camera === "chase" ? "Chase" : "Cockpit"}`,
                     kbd: "C",
                     action: () => (setOption("camera", save.camera === "chase" ? "cockpit" : "chase"), redraw()),
                 },
                 {
-                    label: `Graphics: ${QUALITY_NAME[save.quality]}${changed ? " (reload to apply)" : ""}`,
+                    label: `Graphics: ${QUALITY_NAME[save.quality]}${changed ? " (Reload to Apply)" : ""}`,
                     action: () => (setOption("quality", QUALITIES[(QUALITIES.indexOf(save.quality) + 1) % QUALITIES.length]), redraw()),
                 },
                 ...(isTouch
                     ? [
                           {
-                              label: `Joystick: ${save.lefty ? "right · fire left" : "left · fire right"}`,
+                              label: `Joystick: ${save.lefty ? "Right · Fire Left" : "Left · Fire Right"}`,
                               action: () => (setOption("lefty", !save.lefty), applyLefty(), redraw()),
                           },
                       ]
@@ -83,7 +83,7 @@ export function options(then?: () => void, onAssist?: () => void) {
                 ...(CAN_VIBRATE
                     ? [{ label: `Vibration: ${onOff(save.vibrate)}`, action: () => (setOption("vibrate", !save.vibrate), redraw()) }]
                     : []),
-                ...(changed ? [{ label: "Reload now", action: () => location.reload() }] : []),
+                ...(changed ? [{ label: "Reload Now", action: () => location.reload() }] : []),
                 { label: "Back", primary: true, kbd: "Esc", action: done },
             ],
             onBack: done,

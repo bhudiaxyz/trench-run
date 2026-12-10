@@ -35,7 +35,7 @@ export function showResults(g: Game, bonus: number, medals: MedalId[]) {
     ];
     const card = el();
     const title = document.createElement("h2");
-    title.textContent = `Wave ${g.n + 1} complete`;
+    title.textContent = `Wave ${g.n + 1} Complete`;
     const sub = document.createElement("p");
     sub.textContent = `Wave bonus +${bonus}`;
     const dl = document.createElement("dl");

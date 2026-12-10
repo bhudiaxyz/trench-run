@@ -43,7 +43,7 @@ export function howTo(then?: () => void) {
         then?.();
     };
     showSheet({
-        title: "How to play",
+        title: "How to Play",
         body: howToBody(bindings()),
         actions: [{ label: then ? "Start" : "Back", primary: true, action: done }],
         onBack: done,
@@ -52,7 +52,7 @@ export function howTo(then?: () => void) {
     stopPreviews = animatePreviews($("#sheet .sheet-body"));
 }
 
-export function waveSelect(start: (n: number) => void, title = "Wave select") {
+export function waveSelect(start: (n: number) => void, title = "Wave Select") {
     showSheet({
         title,
         body: waveSelectBody(save.reached, (n) => (closeSheet(), start(n))),
@@ -88,7 +88,7 @@ export function pausePanel(kind: "pause" | "over", g: Game, hooks: PauseHooks) {
     const redraw = () => pausePanel(kind, g, hooks);
     const el = $("#pause");
     el.dataset.kind = kind;
-    $("#pause-title").textContent = kind === "over" ? "Game over" : "Paused";
+    $("#pause-title").textContent = kind === "over" ? "Game Over" : "Paused";
     const daily = g.practice ? "Trench practice · " : g.salt ? "Daily challenge · " : "";
     $("#pause .p-score").textContent =
         kind === "over"
@@ -96,14 +96,14 @@ export function pausePanel(kind: "pause" | "over", g: Game, hooks: PauseHooks) {
             : `${daily}Wave ${g.n + 1} · ${g.wave.name} · score ${g.score}`;
     renderButtons($("#pause nav"), [
         ...(kind === "over"
-            ? [{ label: "Play again", kbd: "Enter", primary: true, action: hooks.again }]
+            ? [{ label: "Play Again", kbd: "Enter", primary: true, action: hooks.again }]
             : [
                   { label: "Resume", kbd: "Esc", primary: true, action: hooks.resume },
-                  { label: "Restart wave", kbd: "R", action: hooks.restart },
+                  { label: "Restart Wave", kbd: "R", action: hooks.restart },
                   { label: "Options", action: () => options(redraw, hooks.onAssist) },
               ]),
         { label: isMuted() ? "Sound: off" : "Sound: on", kbd: "M", action: () => (toggleMute(), redraw()) },
-        { label: "Main menu", kbd: "Q", action: hooks.menu },
+        { label: "Main Menu", kbd: "Q", action: hooks.menu },
     ]);
     $("#pause .bindings").innerHTML = bindings();
     el.classList.add("open");

@@ -497,8 +497,10 @@ mode flown by the autopilot (dogfight, surface, trench in turn).
 **Style.** Space-opera chrome, distinct from Mayhem Miner's pixel look: Michroma (wide extended capitals)
 for titles, buttons and the HUD; News Cycle (a News Gothic revival) for reading text. The title is hollow
 gold capitals with a glow over a gold rule, the tagline is tilted back slightly like a text crawl, and
-buttons, panels and the wave card are square black glass edged in thin gold rules, with wide-tracked
-uppercase labels; hover fills gold with dark text. All of it is original styling, not film logos.
+buttons, panels and the wave card are square black glass edged in thin gold rules; menu items, buttons
+and sheet titles are in title case (New Game), labels and the HUD in wide-tracked capitals; hover fills
+gold with dark text. The main menu is two columns, half the screen each on a phone held upright (each
+hint under its label); short screens shrink the splash emblem, landscape phones drop it. All of it is original styling, not film logos.
 
  Continue, New game, Wave select, Daily challenge, Trench practice, High scores, Medals, Hall of fame,
 How to play (mission, controls, then one carousel of animated previews per stage: your squadron, the dogfight, the surface, the trench), Options (`ui/options.ts`:
