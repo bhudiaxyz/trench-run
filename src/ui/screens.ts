@@ -102,7 +102,7 @@ export function pausePanel(kind: "pause" | "over", g: Game, hooks: PauseHooks) {
                   { label: "Restart Wave", kbd: "R", action: hooks.restart },
                   { label: "Options", action: () => options(redraw, hooks.onAssist) },
               ]),
-        { label: isMuted() ? "Sound: off" : "Sound: on", kbd: "M", action: () => (toggleMute(), redraw()) },
+        { label: isMuted() ? "Sound: Off" : "Sound: On", kbd: "M", action: () => (toggleMute(), redraw()) },
         { label: "Main Menu", kbd: "Q", action: hooks.menu },
     ]);
     $("#pause .bindings").innerHTML = bindings();
